@@ -8,7 +8,11 @@ import pandas as pd
 import pytest
 import torch
 
+import tabstruct.train as train_module
 from tabstruct.data.splits import DataSplits
+from tabstruct.models.masked_transformer import MaskedTabularTransformer
+from tabstruct.models.scsa import SCSA
+from tabstruct.models.support import SupportTable
 from tabstruct.train import build_graph, fit_and_evaluate, hparam_candidates
 from tabstruct.utils import deep_update, load_config, resolve_device
 
@@ -117,9 +121,72 @@ def test_fit_and_evaluate_end_to_end(tmp_path):
 
 def test_unimplemented_variants_raise():
     splits = chain_splits()
-    graph = build_graph("scsa", splits, CFG, np.random.default_rng(0))
+    graph = build_graph("smote", splits, CFG, np.random.default_rng(0))
     with pytest.raises(NotImplementedError):
-        fit_and_evaluate("scsa", splits, graph, CFG, Path("unused"), seed=0)
+        fit_and_evaluate("smote", splits, graph, CFG, Path("unused"), seed=0)
+
+
+@pytest.mark.parametrize("variant", ["scsa", "scsa_no_loo"])
+def test_scsa_support_inputs(tmp_path, monkeypatch, variant):
+    """Training batches get leave-one-out support (raw for scsa_no_loo); every
+    evaluation, including of training rows, gets raw counts, as the released model would."""
+    calls = []
+
+    class RecordingSCSA(train_module.SCSA):
+        def forward(self, x, support_bn, support_full):
+            calls.append((self.training, x.clone(), support_bn.clone(), support_full.clone()))
+            return super().forward(x, support_bn, support_full)
+
+    monkeypatch.setattr(train_module, "SCSA", RecordingSCSA)
+    cfg = deep_update(CFG, {"train": {"max_epochs": 3}})
+    splits = chain_splits()
+    graph = build_graph(variant, splits, cfg, np.random.default_rng(0))
+    metrics = fit_and_evaluate(variant, splits, graph, cfg, tmp_path, seed=0)
+
+    d = len(graph.order)
+    table = SupportTable(graph.parents + [list(range(j)) for j in range(d)]).fit(
+        splits.train.to_numpy()[:, graph.order]
+    )
+    offset = 1 if variant == "scsa" else 0
+    seen = {True: 0, False: 0}
+    for training, x, support_bn, support_full in calls:
+        raw = table.counts(x.numpy())
+        expected = raw - offset if training else raw
+        assert np.array_equal(support_bn.numpy(), expected[:, :d])
+        assert np.array_equal(support_full.numpy(), expected[:, d:])
+        seen[training] += 1
+    assert seen[True] > 0 and seen[False] > 0
+    # Training rows were evaluated (for train_per_column_nll.npy) with raw counts.
+    assert any(not t and len(x) == len(splits.train) for t, x, *_ in calls)
+
+    assert metrics["scsa_train_support"] == ("loo" if variant == "scsa" else "raw")
+    assert metrics["scsa_eval_support"] == "raw"
+    assert np.load(tmp_path / "train_per_column_nll.npy").shape == (len(splits.train), d)
+    test_nll = np.load(tmp_path / "per_column_nll.npy")
+    assert test_nll.shape == (len(splits.test), d)
+    samples = pd.read_csv(tmp_path / "samples.csv")
+    for col, card in zip(splits.columns, splits.cardinalities):
+        assert samples[col].between(0, card - 1).all()
+
+    # Gate summaries cover every cell, for members and non-members, per conditioning set.
+    by_support = metrics["scsa_gate_by_support"]
+    for split, n_rows in (("test", len(splits.test)), ("train", len(splits.train))):
+        for kind in ("bn", "full_prefix"):
+            assert sum(b["cells"] for b in by_support[split][kind].values()) == n_rows * d
+
+    # model.pt + graph + config + hparams rebuild the selected model exactly.
+    backbone = MaskedTabularTransformer(
+        [splits.cardinalities[c] for c in graph.order],
+        dim=cfg["model"]["dim"], n_heads=cfg["model"]["n_heads"],
+        n_layers=cfg["model"]["n_layers"], dropout=metrics["hparams"]["dropout"],
+    )
+    model = SCSA(backbone, graph.parents, gate_hidden=cfg["scsa"]["gate_hidden"], variant=variant)
+    model.load_state_dict(torch.load(tmp_path / "model.pt"))
+    x_test = torch.as_tensor(splits.test.to_numpy()[:, graph.order])
+    raw = torch.as_tensor(table.counts(x_test.numpy()))
+    with torch.no_grad():
+        rebuilt = -model.eval()(x_test, raw[:, :d], raw[:, d:])[0].numpy()
+    assert np.allclose(rebuilt, test_nll, atol=1e-5)
 
 
 def test_bn_hdp_end_to_end(tmp_path):

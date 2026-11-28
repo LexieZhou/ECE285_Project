@@ -97,7 +97,8 @@ uv run python scripts/make_figures.py    # regenerate all figures from summary.c
 - Run outputs go to `results/<stage>/<dataset>/n<n>/<variant>/seed<s>/` containing
   `config.yaml`, `metrics.json`, `per_column_nll.npy` (test rows),
   `train_per_column_nll.npy` (training rows, same order as the training split; for
-  loss-based MI and per-row support analysis), `graph.json`, `samples.csv`.
+  loss-based MI and per-row support analysis), `graph.json`, `samples.csv`. SCSA runs
+  also save `model.pt` (CPU state dict of the selected model; gitignored with `results/`).
 - Support buckets (fixed, do not tune): zero = 0, low = 1–4, medium = 5–19, high ≥ 20.
 - Keep experiment scripts thin; logic belongs in `src/tabstruct/`.
 - Unimplemented functions raise `NotImplementedError`; `tests/conftest.py` reports tests

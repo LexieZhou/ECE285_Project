@@ -353,6 +353,29 @@ At launch, 324 jobs remained after skipping the pilot; at the latest check, 9 ne
 
 The running grid excludes `smote` and `tvae`, which are not implemented. The Stage 3 DOMIAS/member-inference pipeline remains to be implemented.
 
+**Protocol fix (2026-11-28): SCSA training-row NLL uses raw support.** SCSA still trains
+with leave-one-out support (invariant 5). But every evaluation now feeds the gate raw
+training counts, including the evaluation of training rows for `train_per_column_nll.npy` and
+`nll_train`. The released model cannot tell members from non-members. So a member's
+likelihood, as a loss-based MI attacker sees it, uses counts that include the member
+itself: a unique member has `s = 1`, not 0. Before the fix, members were scored with LOO
+support. That made them look like non-members and understated SCSA's loss-based MI risk
+relative to `scsa_no_loo`. Training, validation selection, test NLL and samples, and so
+DOMIAS, are unchanged. Only training-row NLL is affected. Stage 3 runs made before
+this fix must be rerun for their training-row NLL; checkpoints are not saved.
+`metrics.json` now records `scsa_train_support` and `scsa_eval_support`.
+Support buckets for training rows are still assigned with LOO counts.
+
+**Added outputs (2026-11-28), so evaluation can be redone without retraining:**
+- SCSA runs save `model.pt`, the selected model (best hyperparameters, best validation
+  epoch). `graph.json`, `config.yaml` and `hparams` rebuild it.
+- `metrics.json` has `scsa_gate_by_support[split][bn|full_prefix][bucket]`. It holds the
+  mean gate weights and the cell count per fixed support bucket. It covers test rows and
+  training rows, both with raw support.
+
+Restart the Stage 3 grid with this code. Delete earlier SCSA results first: they lack
+`scsa_train_support`, and `--skip-existing` would keep them.
+
 ### 3.1 Model
 - [x] Three components share backbone weights and differ only in masks:
       `C1 = BN parents`, `C2 = full prefix`, `C3 = ∅ (marginal)`.
@@ -375,6 +398,7 @@ The running grid excludes `smote` and `tvae`, which are not implemented. The Sta
 - [x] Hard back-off rule (full if `s_{j,2} ≥ τ`, else BN if `s_{j,1} ≥ τ`, else marginal).
 - [x] No-LOO support during training (expected to hurt privacy).
 - [ ] Inspect learned `π_j` vs support: does it match the expected pattern?
+      (Data logged as `scsa_gate_by_support` in each run's `metrics.json`; analysis not done.)
 
 ### 3.3 Membership-inference pipeline
 - [ ] Targets: (a) **random** — 100 members + 100 non-members; (b) **outlier** — top

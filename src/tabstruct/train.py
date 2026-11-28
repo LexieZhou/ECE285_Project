@@ -32,7 +32,7 @@ from tabstruct.eval.nll import summarize_nll
 from tabstruct.models.masked_transformer import MaskedTabularTransformer
 from tabstruct.models.masks import build_attention_mask
 from tabstruct.models.sampler import ancestral_sample, ancestral_sample_scsa
-from tabstruct.models.scsa import SCSA
+from tabstruct.models.scsa import SCSA, gate_by_bucket
 from tabstruct.models.support import SupportTable
 from tabstruct.structure.graphs import Graph
 from tabstruct.structure.learn_bn import graph_from_dag, learn_bn
@@ -254,8 +254,13 @@ def fit_scsa(
     cfg: dict[str, Any],
     seed: int,
     candidates: list[dict[str, float]] | None,
+    out: Path | None = None,
 ) -> tuple[dict[str, np.ndarray], pd.DataFrame, dict[str, Any]]:
-    """Fit SCSA or one of its planned ablations using support from the training rows."""
+    """Fit SCSA or one of its planned ablations using support from the training rows.
+
+    If `out` is given, the selected model (best hyperparameters, best validation epoch)
+    is saved to out/model.pt as a CPU state dict; graph.json, config.yaml and the
+    `hparams` in metrics.json are enough to rebuild it."""
     order = graph.order
     cardinalities = [splits.cardinalities[c] for c in order]
     device = resolve_device(cfg["train"]["device"])
@@ -263,19 +268,24 @@ def fit_scsa(
         split: torch.as_tensor(getattr(splits, split).to_numpy()[:, order], device=device)
         for split in ("train", "val", "test")
     }
-    prefix = [list(range(j)) for j in range(len(order))]
+    d = len(order)
+    prefix = [list(range(j)) for j in range(d)]
     support_table = SupportTable(graph.parents + prefix).fit(x["train"].cpu().numpy())
 
-    def support_for(split: str) -> tuple[torch.Tensor, torch.Tensor]:
-        loo = split == "train" and variant != "scsa_no_loo"
-        arr = support_table.counts(x[split].cpu().numpy(), leave_one_out=loo)
-        d = len(order)
+    def support_of(split: str, leave_one_out: bool) -> tuple[torch.Tensor, torch.Tensor]:
+        arr = support_table.counts(x[split].cpu().numpy(), leave_one_out=leave_one_out)
         return (
             torch.as_tensor(arr[:, :d], device=device),
             torch.as_tensor(arr[:, d:], device=device),
         )
 
-    support = {split: support_for(split) for split in x}
+    # Gate inputs. Training batches use leave-one-out support (invariant 5), except in
+    # the no-LOO ablation, so a training row does not count itself. Every evaluation,
+    # training rows included, uses raw counts: the released model cannot tell members
+    # from non-members, so raw counts give the likelihood a membership attacker sees.
+    train_loo = variant != "scsa_no_loo"
+    train_support = support_of("train", leave_one_out=train_loo)
+    support = {split: support_of(split, leave_one_out=False) for split in x}
     model_cfg, train_cfg = cfg["model"], cfg["train"]
     search, best = [], None
     for hparams in candidates or hparam_configs(cfg):
@@ -303,7 +313,7 @@ def fit_scsa(
             model.train()
             for idx in torch.randperm(len(x["train"])).split(train_cfg["batch_size"]):
                 mixture, components, _ = model(
-                    x["train"][idx], support["train"][0][idx], support["train"][1][idx]
+                    x["train"][idx], train_support[0][idx], train_support[1][idx]
                 )
                 mixture_loss = -mixture.sum(1).mean()
                 active_components = 2 if variant == "scsa_two_comp" else 3
@@ -361,18 +371,29 @@ def fit_scsa(
     ).cpu().numpy()
     samples_original = np.empty_like(sampled)
     samples_original[:, order] = sampled
-    gate_sum = torch.zeros(3, device=device)
-    gate_cells = 0
+    # Gate weights [N, d, 3] on test rows (non-members) and training rows (members), both
+    # with raw support, summarized per support bucket of each conditioning set.
+    gate_weights = {}
     with torch.no_grad():
-        for xb, sbn, sfull in zip(
-            x["test"].split(4096),
-            support["test"][0].split(4096),
-            support["test"][1].split(4096),
-        ):
-            _, _, gate_weights = model(xb, sbn, sfull)
-            gate_sum += gate_weights.sum(dim=(0, 1))
-            gate_cells += gate_weights.shape[0] * gate_weights.shape[1]
-    gate_mean = (gate_sum / gate_cells).cpu().tolist()
+        for split in ("test", "train"):
+            gate_weights[split] = torch.cat([
+                model(xb, sbn, sfull)[2]
+                for xb, sbn, sfull in zip(
+                    x[split].split(4096),
+                    support[split][0].split(4096),
+                    support[split][1].split(4096),
+                )
+            ]).cpu().numpy()
+    gate_mean = gate_weights["test"].reshape(-1, 3).mean(0).tolist()
+    gate_by_support = {
+        split: {
+            kind: gate_by_bucket(gate_weights[split], support[split][k].cpu().numpy())
+            for k, kind in enumerate(("bn", "full_prefix"))
+        }
+        for split in gate_weights
+    }
+    if out is not None:
+        torch.save({k: v.detach().cpu() for k, v in model.state_dict().items()}, out / "model.pt")
     info = {
         "n_params": sum(p.numel() for p in model.parameters()),
         "device": device.type,
@@ -381,12 +402,15 @@ def fit_scsa(
         "epochs": info["epochs"],
         "train_seconds": sum(item["train_seconds"] for item in search),
         "scsa_gate_mean": gate_mean,
+        "scsa_gate_by_support": gate_by_support,
         "scsa_gate_components": (
             ["bn", "full_prefix"]
             if variant == "scsa_two_comp"
             else ["bn", "full_prefix", "marginal"]
         ),
         "scsa_aux_weight": cfg.get("scsa", {}).get("aux_weight", 0.1),
+        "scsa_train_support": "loo" if train_loo else "raw",
+        "scsa_eval_support": "raw",
     }
     if len(search) > 1:
         info["hparam_search"] = search
@@ -458,7 +482,7 @@ def fit_and_evaluate(
     Row r of train_per_column_nll.npy is row r of splits.train (loss-based MI, Stage 2). `candidates` are the neural
     hyperparameters to try (see `fit_neural`)."""
     if variant.startswith("scsa"):
-        nll, samples, info = fit_scsa(variant, splits, graph, cfg, seed, candidates)
+        nll, samples, info = fit_scsa(variant, splits, graph, cfg, seed, candidates, out)
     elif is_neural(variant):
         nll, samples, info = fit_neural(splits, graph, cfg, seed, candidates)
     elif variant == "bn_cpt":

@@ -7,12 +7,32 @@ u_j = [log(1 + s_{j,BN}), log(1 + s_{j,full})]. Train with leave-one-out support
 
 from __future__ import annotations
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch import nn
 
+from tabstruct.eval.nll import SUPPORT_BUCKETS, bucket_index
 from tabstruct.models.masked_transformer import MaskedTabularTransformer
 from tabstruct.models.masks import build_attention_mask
+
+COMPONENTS = ("bn", "full_prefix", "marginal")
+
+
+def gate_by_bucket(weights: np.ndarray, support: np.ndarray) -> dict[str, dict[str, object]]:
+    """Mean gate weights per support bucket.
+
+    `weights` [N, d, 3] (components in COMPONENTS order), `support` [N, d] -> {bucket:
+    {"cells": count, "mean": {component: mean weight} or None if the bucket is empty}}.
+    """
+    bucket = bucket_index(support.ravel())
+    flat = weights.reshape(-1, weights.shape[-1])
+    out: dict[str, dict[str, object]] = {}
+    for i, name in enumerate(SUPPORT_BUCKETS):
+        cells = flat[bucket == i]
+        mean = dict(zip(COMPONENTS, cells.mean(0).tolist())) if len(cells) else None
+        out[name] = {"cells": int(len(cells)), "mean": mean}
+    return out
 
 
 class SCSA(nn.Module):

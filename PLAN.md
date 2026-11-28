@@ -347,27 +347,33 @@ contribution and present SCSA as an exploratory extension.
 
 ## Phase 3 — Stage 3: SCSA, RQ4 (Nov 10 – Nov 23)
 
+**Status (2026-11-28):** The SCSA model and four ablations are implemented. The Adult n=500, seed=0 pilot completed. The full executable SCSA/ablation grid is running in DataHub batch pod `xix015-2439963` on a GTX 1080 Ti. It covers five variants (`scsa`, `scsa_const_gate`, `scsa_two_comp`, `scsa_hard_backoff`, `scsa_no_loo`), five seeds, Adult n={500, 1000, 5000, full}, and CHILD/INSURANCE/ALARM n={500, 1000, 5000}.
+
+At launch, 324 jobs remained after skipping the pilot; at this update, 8 new runs have written metrics (9 `metrics.json` files including the pilot). Results are under `results/stage3/`. Rerun with `--skip-existing` to resume completed work after a timeout.
+
+The running grid excludes `smote` and `tvae`, which are not implemented. The Stage 3 DOMIAS/member-inference pipeline remains to be implemented.
+
 ### 3.1 Model
-- [ ] Three components share backbone weights and differ only in masks:
+- [x] Three components share backbone weights and differ only in masks:
       `C1 = BN parents`, `C2 = full prefix`, `C3 = ∅ (marginal)`.
-      Implementation: one forward with the batch replicated 3× (one mask each).
-- [ ] Gate `g_φ`: small MLP (per-column embedding + `u_j = [log(1+s_{j,1}), log(1+s_{j,2})]`)
+      Implementation: the shared backbone is evaluated once per mask.
+- [x] Gate `g_φ`: small MLP (per-column embedding + `u_j = [log(1+s_{j,1}), log(1+s_{j,2})]`)
       → softmax over 3 components → `π_j`.
-- [ ] Loss: `−Σ_j log Σ_r π_{j,r} p_r(x_j | x_{C_r(j)})` computed with `logsumexp`.
+- [x] Loss: `−Σ_j log Σ_r π_{j,r} p_r(x_j | x_{C_r(j)})` computed with `logsumexp`.
       Add an auxiliary term `λ · mean_r NLL_r` (λ ≈ 0.1) so every component stays a good
       model even when the gate rarely selects it.
-- [ ] **Training rows must use leave-one-out support.** Without it, every training row
+- [x] **Training rows must use leave-one-out support.** Without it, every training row
       looks supported under the full prefix, the gate learns to trust it, and SCSA
       memorizes exactly the rows it is meant to protect.
-- [ ] Sampling: compute supports on the fly from the training-count tables as each
+- [x] Sampling: compute supports on the fly from the training-count tables as each
       column is generated.
 
 ### 3.2 Ablations
-- [ ] Gate input = constant (learned global mixture, no support) → tests whether
+- [x] Gate input = constant (learned global mixture, no support) → tests whether
       *support* drives the benefit.
-- [ ] Two-component gate {BN, full} without the marginal.
-- [ ] Hard back-off rule (full if `s_{j,2} ≥ τ`, else BN if `s_{j,1} ≥ τ`, else marginal).
-- [ ] No-LOO support during training (expected to hurt privacy).
+- [x] Two-component gate {BN, full} without the marginal.
+- [x] Hard back-off rule (full if `s_{j,2} ≥ τ`, else BN if `s_{j,1} ≥ τ`, else marginal).
+- [x] No-LOO support during training (expected to hurt privacy).
 - [ ] Inspect learned `π_j` vs support: does it match the expected pattern?
 
 ### 3.3 Membership-inference pipeline

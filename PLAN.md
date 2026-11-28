@@ -349,7 +349,7 @@ contribution and present SCSA as an exploratory extension.
 
 **Status (2026-11-28):** The SCSA model and four ablations are implemented. The Adult n=500, seed=0 pilot completed. The full executable SCSA/ablation grid is running in DataHub batch pod `xix015-2439963` on a GTX 1080 Ti. It covers five variants (`scsa`, `scsa_const_gate`, `scsa_two_comp`, `scsa_hard_backoff`, `scsa_no_loo`), five seeds, Adult n={500, 1000, 5000, full}, and CHILD/INSURANCE/ALARM n={500, 1000, 5000}.
 
-At launch, 324 jobs remained after skipping the pilot; at this update, 8 new runs have written metrics (9 `metrics.json` files including the pilot). Results are under `results/stage3/`. Rerun with `--skip-existing` to resume completed work after a timeout.
+At launch, 324 jobs remained after skipping the pilot; at the latest check, 9 new runs had written metrics (10 `metrics.json` files including the pilot). Results are under `results/stage3/`. Rerun with `--skip-existing` to resume completed work after a timeout.
 
 The running grid excludes `smote` and `tvae`, which are not implemented. The Stage 3 DOMIAS/member-inference pipeline remains to be implemented.
 

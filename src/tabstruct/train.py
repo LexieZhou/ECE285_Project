@@ -15,6 +15,8 @@ import dataclasses
 import itertools
 import json
 import math
+import os
+import random
 import re
 import time
 from pathlib import Path
@@ -287,8 +289,57 @@ def fit_scsa(
     train_support = support_of("train", leave_one_out=train_loo)
     support = {split: support_of(split, leave_one_out=False) for split in x}
     model_cfg, train_cfg = cfg["model"], cfg["train"]
+    candidate_list = candidates or hparam_configs(cfg)
     search, best = [], None
-    for hparams in candidates or hparam_configs(cfg):
+    checkpoint_path = out / "scsa_resume.pt" if out is not None else None
+    checkpoint_signature = {
+        "variant": variant,
+        "seed": seed,
+        "candidates": candidate_list,
+        "model": model_cfg,
+        "train": train_cfg,
+        "scsa": cfg.get("scsa", {}),
+        "cardinalities": cardinalities,
+        "parents": graph.parents,
+        "split_sizes": {name: len(frame) for name, frame in (
+            ("train", splits.train), ("val", splits.val), ("test", splits.test)
+        )},
+    }
+    resume = None
+    if checkpoint_path is not None and checkpoint_path.exists():
+        resume = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        if resume.get("format_version") != 1 or resume.get("signature") != checkpoint_signature:
+            raise ValueError(
+                f"Existing SCSA checkpoint {checkpoint_path} does not match this run. "
+                "Move it aside before starting a different configuration."
+            )
+        search = resume["search"]
+        if resume["best"] is not None:
+            saved_best = resume["best"]
+            best = (None, saved_best["info"], saved_best["hparams"], saved_best["state"])
+
+    def save_checkpoint(payload: dict[str, Any]) -> None:
+        if checkpoint_path is None:
+            return
+        payload.update({
+            "format_version": 1,
+            "signature": checkpoint_signature,
+            "search": search,
+            "best": None if best is None else {
+                "info": best[1], "hparams": best[2], "state": best[3]
+            },
+            "torch_rng": torch.get_rng_state(),
+            "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+            "numpy_rng": np.random.get_state(),
+            "python_rng": random.getstate(),
+        })
+        temporary = checkpoint_path.with_suffix(".tmp")
+        torch.save(payload, temporary)
+        os.replace(temporary, checkpoint_path)
+
+    candidate_start = resume["candidate_index"] if resume is not None else 0
+    for candidate_index in range(candidate_start, len(candidate_list)):
+        hparams = candidate_list[candidate_index]
         torch.manual_seed(seed)
         backbone = MaskedTabularTransformer(
             cardinalities,
@@ -308,8 +359,32 @@ def fit_scsa(
             model.parameters(), lr=hparams["lr"], weight_decay=hparams["weight_decay"]
         )
         best_nll, best_epoch, best_state = math.inf, 0, None
+        elapsed_before = 0.0
+        first_epoch = 1
+        candidate_finished = False
+        resumed_last_epoch = 0
+        if resume is not None and resume["candidate_index"] == candidate_index:
+            if resume["phase"] == "training":
+                model.load_state_dict(resume["model_state"])
+                optimizer.load_state_dict(resume["optimizer_state"])
+                best_nll = resume["candidate_best_nll"]
+                best_epoch = resume["candidate_best_epoch"]
+                best_state = resume["candidate_best_state"]
+                elapsed_before = resume["candidate_elapsed_seconds"]
+                first_epoch = resume["next_epoch"]
+                resumed_last_epoch = first_epoch - 1
+                candidate_finished = resume.get("stop_after_epoch", False)
+                if candidate_finished:
+                    first_epoch = train_cfg["max_epochs"] + 1
+                torch.set_rng_state(resume["torch_rng"])
+                if torch.cuda.is_available() and resume["cuda_rng"] is not None:
+                    torch.cuda.set_rng_state_all(resume["cuda_rng"])
+                np.random.set_state(resume["numpy_rng"])
+                random.setstate(resume["python_rng"])
         start = time.perf_counter()
-        for epoch in range(1, train_cfg["max_epochs"] + 1):
+        last_epoch = resumed_last_epoch if candidate_finished else first_epoch - 1
+        for epoch in range(first_epoch, train_cfg["max_epochs"] + 1):
+            last_epoch = epoch
             model.train()
             for idx in torch.randperm(len(x["train"])).split(train_cfg["batch_size"]):
                 mixture, components, _ = model(
@@ -336,20 +411,56 @@ def fit_scsa(
             if val_nll < best_nll:
                 best_nll, best_epoch = val_nll, epoch
                 best_state = copy.deepcopy(model.state_dict())
-            elif epoch - best_epoch >= train_cfg["patience"]:
+            stop_early = val_nll >= best_nll and epoch - best_epoch >= train_cfg["patience"]
+            elapsed = elapsed_before + time.perf_counter() - start
+            save_checkpoint({
+                "phase": "training",
+                "candidate_index": candidate_index,
+                "next_epoch": epoch + 1,
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+                "candidate_best_nll": best_nll,
+                "candidate_best_epoch": best_epoch,
+                "candidate_best_state": best_state,
+                "candidate_elapsed_seconds": elapsed,
+                "stop_after_epoch": stop_early or epoch >= train_cfg["max_epochs"],
+            })
+            if stop_early:
                 break
+        if last_epoch == 0 or best_state is None:
+            raise RuntimeError("SCSA candidate checkpoint has no completed training epoch")
         model.load_state_dict(best_state)
         info = {
             "nll_val": best_nll,
             "best_epoch": best_epoch,
-            "epochs": epoch,
-            "train_seconds": time.perf_counter() - start,
+            "epochs": last_epoch,
+            "train_seconds": elapsed_before + time.perf_counter() - start,
         }
         search.append({**hparams, **info})
         if best is None or best_nll < best[1]["nll_val"]:
-            best = (model, info, hparams)
+            best = (model, info, hparams, copy.deepcopy(model.state_dict()))
+        save_checkpoint({"phase": "next_candidate", "candidate_index": candidate_index + 1})
+        resume = None
 
-    model, info, hparams = best
+    if best is None:
+        # All candidates may already have completed when the pod was interrupted.
+        if resume is None or resume["best"] is None:
+            raise RuntimeError("SCSA checkpoint contains no completed hyperparameter candidate")
+        saved_best = resume["best"]
+        best = (None, saved_best["info"], saved_best["hparams"], saved_best["state"])
+    _, info, hparams, best_state = best
+    torch.manual_seed(seed)
+    backbone = MaskedTabularTransformer(
+        cardinalities, dim=model_cfg["dim"], n_heads=model_cfg["n_heads"],
+        n_layers=model_cfg["n_layers"], dropout=hparams["dropout"],
+    )
+    model = SCSA(
+        backbone, graph.parents,
+        gate_hidden=cfg.get("scsa", {}).get("gate_hidden", 16),
+        variant=variant,
+        support_threshold=cfg.get("scsa", {}).get("support_threshold", 20),
+    ).to(device)
+    model.load_state_dict(best_state)
     nll = {}
     for split in x:
         model.eval()

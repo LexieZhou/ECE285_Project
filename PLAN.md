@@ -347,9 +347,9 @@ contribution and present SCSA as an exploratory extension.
 
 ## Phase 3 — Stage 3: SCSA, RQ4 (Nov 10 – Nov 23)
 
-**Status (2026-11-28):** The SCSA model and four ablations are implemented. The Adult n=500, seed=0 pilot completed. The full executable SCSA/ablation grid is running in DataHub batch pod `xix015-2439963` on a GTX 1080 Ti. It covers five variants (`scsa`, `scsa_const_gate`, `scsa_two_comp`, `scsa_hard_backoff`, `scsa_no_loo`), five seeds, Adult n={500, 1000, 5000, full}, and CHILD/INSURANCE/ALARM n={500, 1000, 5000}.
+**Status (2026-11-30):** The SCSA model and four ablations are implemented. The active grid covers five variants (`scsa`, `scsa_const_gate`, `scsa_two_comp`, `scsa_hard_backoff`, `scsa_no_loo`), five seeds, Adult n={500, 1000, 5000, full}, and CHILD/INSURANCE/ALARM n={500, 1000, 5000}. The prior DataHub pod was stopped to add epoch-level resume checkpoints before relaunch. Corrected run outputs belong under `results/stage3/`; outputs from the earlier incorrect evaluation protocol are preserved separately under `results/stage3_pre_loo_fix_20261130/`.
 
-At launch, 324 jobs remained after skipping the pilot; at the latest check, 9 new runs had written metrics (10 `metrics.json` files including the pilot). Results are under `results/stage3/`. Rerun with `--skip-existing` to resume completed work after a timeout.
+The grid runner's `--skip-existing` skips completed runs with `metrics.json`. SCSA training also writes `scsa_resume.pt` atomically after each epoch, so restarting the same grid resumes the active hyperparameter candidate from its next epoch and continues remaining candidates. Checkpoints include optimizer, early-stopping and search state, plus random-number state. A checkpoint is validated against the run configuration before it is loaded. The checkpoint lives beside that run's outputs on DataHub; it survives pod replacement as long as the persistent course workspace is used.
 
 The running grid excludes `smote` and `tvae`, which are not implemented. The Stage 3 DOMIAS/member-inference pipeline remains to be implemented.
 
@@ -362,7 +362,7 @@ itself: a unique member has `s = 1`, not 0. Before the fix, members were scored 
 support. That made them look like non-members and understated SCSA's loss-based MI risk
 relative to `scsa_no_loo`. Training, validation selection, test NLL and samples, and so
 DOMIAS, are unchanged. Only training-row NLL is affected. Stage 3 runs made before
-this fix must be rerun for their training-row NLL; checkpoints are not saved.
+this fix must be rerun for their training-row NLL.
 `metrics.json` now records `scsa_train_support` and `scsa_eval_support`.
 Support buckets for training rows are still assigned with LOO counts.
 
@@ -373,8 +373,9 @@ Support buckets for training rows are still assigned with LOO counts.
   mean gate weights and the cell count per fixed support bucket. It covers test rows and
   training rows, both with raw support.
 
-Restart the Stage 3 grid with this code. Delete earlier SCSA results first: they lack
-`scsa_train_support`, and `--skip-existing` would keep them.
+Run the corrected Stage 3 grid in a clean output directory: earlier SCSA results lack
+`scsa_train_support`, and `--skip-existing` would keep them. The earlier outputs are
+preserved under `results/stage3_pre_loo_fix_20261130/` for reference.
 
 ### 3.1 Model
 - [x] Three components share backbone weights and differ only in masks:

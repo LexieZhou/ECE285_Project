@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 from pathlib import Path
 from typing import Any
@@ -68,7 +69,10 @@ def run_dir(
 
 
 def save_json(obj: Any, path: str | Path) -> None:
-    Path(path).write_text(json.dumps(obj, indent=2, default=float))
+    path = Path(path)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(obj, indent=2, default=float))
+    os.replace(temporary, path)
 
 
 def save_yaml(obj: Any, path: str | Path) -> None:

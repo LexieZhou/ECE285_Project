@@ -1,0 +1,25 @@
+# Finish Stage 3.3 on the complete corrected SCSA/ablation grid.
+base: default.yaml
+stage: stage3_mi
+
+grid:
+  seeds: [0, 1, 2, 3, 4]
+  datasets:
+    adult: {n: [500, 1000, 5000, full]}
+    child: {n: [500, 1000, 5000]}
+    insurance: {n: [500, 1000, 5000]}
+    alarm: {n: [500, 1000, 5000]}
+
+sources: [stage3]
+expected_sources:
+  stage3: [scsa, scsa_const_gate, scsa_two_comp, scsa_hard_backoff, scsa_no_loo]
+baseline_variants: []
+
+eval:
+  n_mi_targets: 100
+  fpr: 0.01
+  vulnerability_k: 5
+  domias:
+    estimator: bn
+    max_indegree: 3
+    equivalent_sample_size: 1.0

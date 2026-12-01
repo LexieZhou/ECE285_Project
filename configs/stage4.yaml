@@ -19,6 +19,7 @@ expected_sources:
 baselines:
   smote: {k: 5}
   tvae: {epochs: 300}
+baseline_variants: [smote, tvae]
 
 eval:
   # Fixed task targets; these choices must be reported with TSTR results.

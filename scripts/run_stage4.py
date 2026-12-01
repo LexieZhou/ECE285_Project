@@ -101,17 +101,26 @@ def _membership_targets(splits, seed: int, cfg: dict[str, Any]):
     return targets, labels
 
 
-def _evaluate(sample: pd.DataFrame, splits, cfg: dict[str, Any], seed: int) -> dict[str, Any]:
+def _evaluate(
+    sample: pd.DataFrame,
+    splits,
+    cfg: dict[str, Any],
+    seed: int,
+    privacy_only: bool = False,
+) -> dict[str, Any]:
     sample = _validate_sample(sample, splits)
-    target_name = cfg["eval"]["tstr_targets"][cfg["run_dataset"]]
     result: dict[str, Any] = {
         "n_train": len(splits.train),
         "n_test": len(splits.test),
-        "tvd_test": tvd_marginals(splits.test, sample),
-        "tstr": tstr(sample, splits.test, target_name, seed=seed),
-        "tstr_real_train_reference": tstr(splits.train, splits.test, target_name, seed=seed),
-        "tstr_target": target_name,
     }
+    if not privacy_only:
+        target_name = cfg["eval"]["tstr_targets"][cfg["run_dataset"]]
+        result.update({
+            "tvd_test": tvd_marginals(splits.test, sample),
+            "tstr": tstr(sample, splits.test, target_name, seed=seed),
+            "tstr_real_train_reference": tstr(splits.train, splits.test, target_name, seed=seed),
+            "tstr_target": target_name,
+        })
     targets, labels = _membership_targets(splits, seed, cfg)
     domias_cfg = cfg["eval"].get("domias", {})
     combined_targets = pd.concat([targets["random"], targets["outlier"]], ignore_index=True)
@@ -153,6 +162,8 @@ def main() -> None:
     parser.add_argument("--variants", nargs="+")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--privacy-only", action="store_true",
+                        help="skip TVD/TSTR and compute only DOMIAS for saved generators")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -186,7 +197,7 @@ def main() -> None:
                         if args.variants and variant not in args.variants:
                             continue
                         tasks.append((dataset, n, seed, variant, stage, source))
-                for variant in cfg.get("baselines", {}):
+                for variant in cfg.get("baseline_variants", list(cfg.get("baselines", {}))):
                     if args.variants and variant not in args.variants:
                         continue
                     tasks.append((dataset, n, seed, variant, "stage4", None))
@@ -211,28 +222,30 @@ def main() -> None:
         raise SystemExit(2)
 
     # Fail before any baseline fitting if a configured task target is not a real column.
-    for dataset, spec in cfg["grid"]["datasets"].items():
-        if args.datasets and dataset not in args.datasets:
-            continue
-        if not any(not args.ns or str(n) in args.ns for n in spec["n"]):
-            continue
-        if not any(seed in seeds for seed in cfg["grid"]["seeds"]):
-            continue
-        check_n = next(n for n in spec["n"] if not args.ns or str(n) in args.ns)
-        check_seed = next(seed for seed in seeds if seed in cfg["grid"]["seeds"])
-        check_splits = make_splits(dataset, int(check_n), check_seed, cfg)
-        target = cfg["eval"]["tstr_targets"].get(dataset)
-        if target not in check_splits.columns:
-            raise SystemExit(
-                f"Configured TSTR target {target!r} is not a column for {dataset}; "
-                f"available columns: {check_splits.columns}"
-            )
+    if not args.privacy_only:
+        for dataset, spec in cfg["grid"]["datasets"].items():
+            if args.datasets and dataset not in args.datasets:
+                continue
+            if not any(not args.ns or str(n) in args.ns for n in spec["n"]):
+                continue
+            if not any(seed in seeds for seed in cfg["grid"]["seeds"]):
+                continue
+            check_n = next(n for n in spec["n"] if not args.ns or str(n) in args.ns)
+            check_seed = next(seed for seed in seeds if seed in cfg["grid"]["seeds"])
+            check_splits = make_splits(dataset, None if check_n == "full" else int(check_n), check_seed, cfg)
+            target = cfg["eval"]["tstr_targets"].get(dataset)
+            if target not in check_splits.columns:
+                raise SystemExit(
+                    f"Configured TSTR target {target!r} is not a column for {dataset}; "
+                    f"available columns: {check_splits.columns}"
+                )
 
     failures = []
     cached_key = None
     cached_splits = None
     for dataset, n, seed, variant, source_stage, source in tasks:
-        out = run_dir(results, "stage4", dataset, None if n == "full" else int(n), variant, seed)
+        output_stage = cfg.get("stage", "stage4")
+        out = run_dir(results, output_stage, dataset, None if n == "full" else int(n), variant, seed)
         metric_path = out / "metrics.json"
         if metric_path.exists() and not args.overwrite:
             print(f"[skip] {out}: metrics.json exists", flush=True)
@@ -278,11 +291,11 @@ def main() -> None:
                         "source_nll_test": saved.get("nll_test"),
                         "source_stage": source_stage,
                     }
-            evaluated = _evaluate(sample, splits, task_cfg, seed)
+            evaluated = _evaluate(sample, splits, task_cfg, seed, privacy_only=args.privacy_only)
             score_arrays = evaluated.pop("_domias_score_arrays")
             save_json(score_arrays, out / "domias_scores.json")
             save_json({
-                "stage": "stage4",
+                "stage": output_stage,
                 "dataset": dataset,
                 "n": "full" if n == "full" else int(n),
                 "variant": variant,

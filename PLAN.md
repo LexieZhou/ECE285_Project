@@ -1,4 +1,4 @@
-# Project Plan: When Does Structure Help Generative Models of Small Tables?
+﻿# Project Plan: When Does Structure Help Generative Models of Small Tables?
 
 ## Timeline at a glance
 
@@ -347,11 +347,11 @@ contribution and present SCSA as an exploratory extension.
 
 ## Phase 3 — Stage 3: SCSA, RQ4 (Nov 10 – Nov 23)
 
-**Status (2026-11-30):** The SCSA model and four ablations are implemented. The corrected grid is running in DataHub pod `xix015-1269044` on a GTX 1080 Ti, with one GPU and two concurrent jobs. It covers five variants (`scsa`, `scsa_const_gate`, `scsa_two_comp`, `scsa_hard_backoff`, `scsa_no_loo`), five seeds, Adult n={500, 1000, 5000, full}, and CHILD/INSURANCE/ALARM n={500, 1000, 5000}. At launch, 321 runs remained after skipping four corrected completed runs; two epoch checkpoints were observed shortly after launch. Corrected outputs belong under `results/stage3/`; outputs from the earlier incorrect evaluation protocol are preserved separately under `results/stage3_pre_loo_fix_20261130/`.
+**Status (2026-11-30):** The corrected Stage 3 grid is complete on DataHub. It covers five variants (`scsa`, `scsa_const_gate`, `scsa_two_comp`, `scsa_hard_backoff`, `scsa_no_loo`), five seeds, Adult n={500, 1000, 5000, full}, and CHILD/INSURANCE/ALARM n={500, 1000, 5000}. The corrected `results/stage3/` directory contains 325 metrics and 321 checkpoints; the final resumed job reported 280/280 runs succeeded, with no failed training logs. The earlier results using the incorrect evaluation protocol remain in `results/stage3_pre_loo_fix_20261130/` and are not included below. Detailed run outputs remain on DataHub/local storage and are gitignored; this tracked summary is the shareable record.
 
 The grid runner's `--skip-existing` skips completed runs with `metrics.json`. SCSA training also writes `scsa_resume.pt` atomically after each epoch, so restarting the same grid resumes the active hyperparameter candidate from its next epoch and continues remaining candidates. Checkpoints include optimizer, early-stopping and search state, plus random-number state. A checkpoint is validated against the run configuration before it is loaded. The checkpoint lives beside that run's outputs on DataHub; it survives pod replacement as long as the persistent course workspace is used.
 
-The running grid excludes `smote` and `tvae`, which are not implemented. The Stage 3 DOMIAS/member-inference pipeline remains to be implemented.
+SMOTE and TVAE are not implemented. The Stage 3 DOMIAS/member-inference pipeline also remains to be implemented.
 
 **Protocol fix (2026-11-28): SCSA training-row NLL uses raw support.** SCSA still trains
 with leave-one-out support (invariant 5). But every evaluation now feeds the gate raw
@@ -398,8 +398,8 @@ preserved under `results/stage3_pre_loo_fix_20261130/` for reference.
 - [x] Two-component gate {BN, full} without the marginal.
 - [x] Hard back-off rule (full if `s_{j,2} ≥ τ`, else BN if `s_{j,1} ≥ τ`, else marginal).
 - [x] No-LOO support during training (expected to hurt privacy).
-- [ ] Inspect learned `π_j` vs support: does it match the expected pattern?
-      (Data logged as `scsa_gate_by_support` in each run's `metrics.json`; analysis not done.)
+- [x] Inspect learned gate weights vs support: does the pattern match expectations?
+      (Data logged as `scsa_gate_by_support` in each run's `metrics.json`; summary below.)
 
 ### 3.3 Membership-inference pipeline
 - [ ] Targets: (a) **random** — 100 members + 100 non-members; (b) **outlier** — top
@@ -411,7 +411,44 @@ preserved under `results/stage3_pre_loo_fix_20261130/` for reference.
 - [ ] Report **TPR @ 1% FPR** and AUC. At n = 500 the 1%-FPR point is very noisy: pool
       scores across seeds and report bootstrap CIs.
 
+### 3.4 Corrected results and interpretation (2026-11-30)
+
+The table reports paired test-NLL differences (ablation minus standard SCSA), averaged
+over sizes and paired seeds within each dataset, in nats/row. Negative values favor the
+ablation; positive values favor standard SCSA. Small differences are descriptive and do
+not by themselves establish a meaningful improvement.
+
+| Ablation minus standard SCSA | Adult | CHILD | INSURANCE | ALARM |
+|---|---:|---:|---:|---:|
+| Constant gate | +0.0036 | -0.0032 | +0.0048 | +0.0137 |
+| Two components (no marginal) | -0.0071 | -0.0007 | -0.0152 | -0.0186 |
+| Hard backoff | +0.6506 | +0.0907 | +0.3413 | +0.3095 |
+| No LOO during training | -0.0003 | -0.0006 | -0.0002 | +0.0221 |
+
+**Takeaways.** The constant gate and standard support-conditioned gate have nearly the
+same test NLL, so these results do not establish an NLL benefit from conditioning the
+gate on support. Removing the marginal component is slightly better on average, suggesting
+that it may add little to likelihood. Hard backoff substantially worsens NLL. The no-LOO
+ablation has little and inconsistent NLL effect; privacy must be evaluated separately.
+
+For standard SCSA, pooled BN-parent-support buckets show full-prefix weight increasing
+from 36% at zero support to 53% at high support, while marginal weight stays small (about
+1 to 6%). When bucketed by full-prefix support, the full-prefix weight is not monotonic.
+These are descriptive gate weights: the gate sees both support measures jointly, so this
+does not by itself show a causal support effect.
+
+No Stage 3 DOMIAS AUC or TPR-at-1%-FPR has been computed. Train-test NLL gaps are only a
+loss-based membership signal, not DOMIAS or a complete privacy result. Stage 1/2 findings
+remain the primary established evidence; SCSA is exploratory.
+
 ## Phase 4 — Full experiments and baselines (Nov 24 – Dec 5)
+
+**Recommended run order:** first implement the baseline and evaluation stubs below, then
+pilot one dataset/size and verify saved outputs. Reuse completed Stage 1/3 checkpoints and
+synthetic samples where available; do not rerun completed likelihood-model grids just to
+compute fidelity/privacy metrics. After the pilot, run the final comparison grid for the
+planned datasets, sizes, and five seeds. `configs/stage4.yaml` and an evaluation
+orchestration script are not present yet and should be added before the full run.
 
 - [ ] Non-likelihood baselines on the same discretized tables:
   - [ ] SMOTE-style generator (interpolate a row with one of its k-NN; for

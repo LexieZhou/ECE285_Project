@@ -444,6 +444,39 @@ from 36% at zero support to 53% at high support, while marginal weight stays sma
 These are descriptive gate weights: the gate sees both support measures jointly, so this
 does not by itself show a causal support effect.
 
+**Direct SCSA-versus-full-prefix support analysis (2026-12-01).** Compared per-column test
+NLL on the same test cells, grouped by BN-parent support, for all 40 matched groups at
+n=500 and n=5,000 (four datasets × five seeds × two sizes). Within each seed, we averaged
+cell NLL in each bucket and formed the paired difference `SCSA − full-prefix`; 95% t CIs
+are over those seed-level differences. The detailed 30-row table, with per-dataset cell
+counts, paired CIs, and mean SCSA gate weights, is
+`reports/tables/scsa_support_comparison.csv`.
+
+Equal-dataset averages show the main pattern; the per-dataset intervals in the CSV should
+guide interpretation because support counts and effects vary substantially by dataset.
+Negative NLL differences favor SCSA.
+
+| n | BN-parent support | Mean cells per seed (across datasets) | Mean ΔNLL (SCSA − full-prefix) | Mean gate weights (BN / full-prefix / marginal) |
+|---:|---|---:|---:|---:|
+| 500 | Zero | 70 | +0.075 | 61% / 36% / 4% |
+| 500 | Low (1–4) | 513 | −0.111 | 62% / 34% / 3% |
+| 500 | Medium (5–19) | 3,823 | −0.047 | 59% / 38% / 3% |
+| 500 | High (≥20) | 262,629 | −0.002 | 43% / 54% / 3% |
+| 5,000 | Zero | 5 | Too sparse for a stable pooled estimate | 52% / 41% / 6% |
+| 5,000 | Low (1–4) | 67 | −0.146 | 45% / 52% / 3% |
+| 5,000 | Medium (5–19) | 352 | −0.023 | 53% / 46% / 1% |
+| 5,000 | High (≥20) | 266,590 | ≈0.000 | 43% / 56% / 1% |
+
+At n=500, paired CIs exclude zero in two of four datasets for both the low- and
+medium-support buckets, and include zero for all four datasets in the high-support
+bucket. At n=5,000, lower-support estimates remain sparse and mixed; high-support effects
+are tiny and not consistently in SCSA's favor. The bucket-level evidence is therefore
+consistent with SCSA helping on some low/medium-support cells while matching full-prefix
+on the abundant high-support cells, but it is not a universal win. Zero-support cells at
+n=5,000 are too rare for a reliable pooled conclusion. The gate's average weights follow
+the intended direction overall—more BN weight at low support and more full-prefix weight
+at high support—but dataset-level variation remains large.
+
 Stage 3.3 DOMIAS privacy evaluation completed on DataHub on 2026-12-01 using the
 updated exact-duplicate protocol. It scored 100 member and 100 non-member targets per
 seed and run, with random and top-vulnerability (k=5) target groups. The complete grid
@@ -631,6 +664,8 @@ are not used to fit the generator.
 
 - [x] Record the Stage 4 macro results and completion status in this plan.
 - [x] Generate `reports/tables/stage4_summary.csv` with per-dataset means and intervals.
+- [x] Compare SCSA and full-prefix per test cell by BN-parent support, with paired seed CIs
+  and gate weights in `reports/tables/scsa_support_comparison.csv`.
 - [ ] Format manuscript-ready per-model × dataset tables for NLL, TVD, TSTR, and DOMIAS;
   keep the Stage 4 environment-version caveat visible.
 - [ ] Generate final figures: NLL vs n; NLL by support bucket; fidelity–privacy scatter;

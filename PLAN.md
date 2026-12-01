@@ -444,10 +444,37 @@ from 36% at zero support to 53% at high support, while marginal weight stays sma
 These are descriptive gate weights: the gate sees both support measures jointly, so this
 does not by itself show a causal support effect.
 
-No Stage 3 DOMIAS AUC or TPR-at-1%-FPR has been computed. Train-test NLL gaps are only a
-loss-based membership signal, not DOMIAS or a complete privacy result. Stage 1/2 findings
-remain the primary established evidence; SCSA is exploratory.
+Stage 3.3 DOMIAS privacy evaluation completed on DataHub on 2026-12-01 using the
+updated exact-duplicate protocol. It scored 100 member and 100 non-member targets per
+seed and run, with random and top-vulnerability (k=5) target groups. The complete grid
+has 325/325 successful runs: five variants, five seeds, and 13 dataset/size settings
+(Adult at n=500, 1,000, 5,000, and full; CHILD, INSURANCE, and ALARM at n=500, 1,000,
+and 5,000). The run log records zero failures. The 65-row summary is
+`reports/tables/stage3_mi_summary.csv`; raw metrics and DOMIAS scores are under
+`results/stage3_mi/`.
 
+The table gives a descriptive macro-average of pooled attack AUC across the 13
+dataset/size settings. “All” includes every target; “unique” retains targets with no
+other identical training row, using the same rule for members and non-members. AUC 0.5
+is chance. TPR at 1% FPR is reported on all targets; unique-subset TPR is omitted because
+there are fewer than one non-member per seed at that threshold. The summary CIs use 2,000 seed-cluster bootstrap draws.
+
+| Variant | Random AUC (all) | Random AUC (unique) | High-vulnerability AUC (all) | High-vulnerability AUC (unique) | Random TPR@1% FPR (all) | High-vulnerability TPR@1% FPR (all) |
+|---|---:|---:|---:|---:|---:|---:|
+| SCSA | 0.529 | 0.532 | 0.559 | 0.559 | 0.0109 | 0.0145 |
+| Constant gate | 0.532 | 0.534 | 0.560 | 0.560 | 0.0128 | 0.0162 |
+| Two components (no marginal) | 0.532 | 0.531 | 0.561 | 0.561 | 0.0097 | 0.0145 |
+| Hard backoff | 0.526 | 0.528 | 0.553 | 0.553 | 0.0106 | 0.0140 |
+| No LOO during training | 0.532 | 0.534 | 0.557 | 0.557 | 0.0105 | 0.0154 |
+
+Across the 13 settings, random targets had exact duplicates at mean rates of 15.4% for
+members and 16.5% for non-members; the rate increases with sample size (for CHILD at
+n=5000, 19.2% and 25.0%). The top-vulnerability targets were almost always unique. The
+unique-target AUCs are very close to the all-target AUCs, so duplicate rows do not explain
+the observed ranking signal. Random-target AUC is near chance, while high-vulnerability
+AUC is only modestly higher (about 0.56); TPR at 1% FPR remains around 1–1.6%. Differences
+between ablations are small and do not establish that any one variant is safer. Stage 3
+is complete; Stage 4 has not been started.
 ## Phase 4 — Full experiments and baselines (Nov 24 – Dec 5)
 
 **Recommended run order:** install the optional baseline dependencies, run a dry-run and

@@ -516,6 +516,24 @@ AUC remained above chance (about 0.52–0.59), so the random-target result alone
 show that membership risk is absent. Dataset-level variation and bootstrap intervals
 should guide final claims.
 
+The detailed 148-row table, including per-dataset means, five-seed confidence intervals,
+and pooled DOMIAS confidence intervals, is `reports/tables/stage4_summary.csv`. A
+descriptive equal-dataset comparison of SCSA minus full-prefix is:
+
+| n | Test NLL difference (nats/row; lower is better) | TVD difference (lower is better) | TSTR accuracy difference (higher is better) | Random-target DOMIAS AUC difference (lower is safer) | High-vulnerability DOMIAS AUC difference (lower is safer) |
+|---:|---:|---:|---:|---:|---:|
+| 500 | -0.068 | -0.0022 | -0.0009 | +0.0002 | -0.0063 |
+| 5,000 | -0.001 | +0.0021 | +0.0004 | +0.0016 | -0.0145 |
+
+These are differences between macro-averaged per-seed AUCs (and equal-dataset averages
+of the other metrics), not paired significance tests. The privacy pattern is mixed:
+SCSA has slightly lower high-vulnerability AUC on average, especially at n=5,000, but
+random-target AUC is effectively unchanged, and dataset-level signs vary. This is
+limited evidence of a privacy–utility tradeoff, not proof that support conditioning
+causes lower membership risk. The Stage 3 ablations reinforce that caution: the constant
+gate has nearly the same NLL and similar DOMIAS scores as SCSA, so the current results do
+not establish that adaptive support-based gating is responsible for the small differences.
+
 **Reproducibility note.** The 700 non-TVAE tasks were evaluated before installing
 SDV, with pandas 3.1.1. The missing 40 TVAE tasks required SDV 1.39.0, which resolved
 pandas to 2.3.3. The tables above combine both passes. They used the same saved splits,
@@ -605,16 +623,16 @@ are not used to fit the generator.
 - [x] TVD, TSTR, and DOMIAS computed for the full Stage 4 grid; likelihood models also
   retain held-out NLL from their source runs.
 - [x] Stage 4 comparison grid completed: 740/740 tasks, with five seeds per setting.
-- [x] Macro summary added above. The detailed per-dataset table and pooled DOMIAS
-  intervals are still pending: `reports/tables/stage4_summary.csv` was not present at
-  the final status check, and no summary process was running. Generate it from the
-  completed `results/stage4/` outputs with `scripts/summarize_stage4.py`.
+- [x] Macro summary and detailed per-dataset table added. The 148-row
+  `reports/tables/stage4_summary.csv` was generated from the completed
+  `results/stage4/` outputs with `scripts/summarize_stage4.py`.
 
 ## Phase 5 — Final report and presentation (Dec 1 – Dec 12)
 
 - [x] Record the Stage 4 macro results and completion status in this plan.
-- [ ] Generate `reports/tables/stage4_summary.csv`, then build final per-model × dataset
-  tables for NLL, TVD, TSTR, and DOMIAS; keep the Stage 4 environment-version caveat visible.
+- [x] Generate `reports/tables/stage4_summary.csv` with per-dataset means and intervals.
+- [ ] Format manuscript-ready per-model × dataset tables for NLL, TVD, TSTR, and DOMIAS;
+  keep the Stage 4 environment-version caveat visible.
 - [ ] Generate final figures: NLL vs n; NLL by support bucket; fidelity–privacy scatter;
   gate weights vs support.
 - [ ] Discuss limitations: discretization, single column order, DOMIAS noise at small n,

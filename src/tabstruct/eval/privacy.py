@@ -5,38 +5,122 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import roc_auc_score, roc_curve
+
+from tabstruct.baselines.bn_cpt import BNCPTGenerator
+from tabstruct.structure.learn_bn import learn_bn
 
 
-def vulnerability_scores(train: pd.DataFrame, k: int = 5, block: int = 1024) -> np.ndarray:
-    """Mean cosine distance of each training row to its k nearest training neighbours
-    (one-hot encoding). Higher = more isolated = more vulnerable.
+def vulnerability_scores(
+    train: pd.DataFrame,
+    k: int = 5,
+    block: int = 1024,
+    targets: pd.DataFrame | None = None,
+) -> np.ndarray:
+    """Mean cosine distance to the k nearest rows in `train` (one-hot encoding).
+
+    With no `targets`, score every training row and exclude its own row. If `targets` is
+    provided, score those rows against `train` without self-exclusion. Higher means more
+    isolated and therefore more vulnerable under the nearest-neighbor heuristic.
 
     Every one-hot row has exactly d ones, so cosine similarity is the fraction of
     matching columns; similarities are computed in blocks of rows to bound memory.
     """
-    x = train.to_numpy()
-    n, d = x.shape
-    offsets = np.concatenate([[0], np.cumsum(x.max(axis=0) + 1)[:-1]])
-    onehot = np.zeros((n, int(x.max(axis=0).sum()) + d), dtype=np.float32)
-    onehot[np.arange(n)[:, None], x + offsets] = 1.0
-    scores = np.empty(n)
-    for start in range(0, n, block):
-        sim = onehot[start : start + block] @ onehot.T / d
-        rows = np.arange(len(sim))
-        sim[rows, start + rows] = -np.inf  # a row is not its own neighbour
-        nearest = np.partition(sim, -k, axis=1)[:, -k:]
-        scores[start : start + len(sim)] = 1.0 - nearest.mean(axis=1)
+    if list(train.columns) != list((train if targets is None else targets).columns):
+        raise ValueError("train and targets must have identical columns in the same order")
+    if len(train) < 1 or (targets is not None and targets.empty):
+        raise ValueError("train and targets must contain rows")
+    if k < 1:
+        raise ValueError("k must be positive")
+    d = train.shape[1]
+    k_eff = min(k, len(train) - (1 if targets is None else 0))
+    if k_eff < 1:
+        raise ValueError("at least two training rows are required for self-excluded scores")
+
+    query = train if targets is None else targets
+    combined = pd.concat([train, query], ignore_index=True).to_numpy(dtype=np.int64)
+    offsets = np.concatenate([[0], np.cumsum(combined.max(axis=0) + 1)[:-1]])
+    dims = int((combined.max(axis=0) + 1).sum())
+    reference_onehot = np.zeros((len(train), dims), dtype=np.float32)
+    ref_x = train.to_numpy(dtype=np.int64)
+    reference_onehot[np.arange(len(train))[:, None], ref_x + offsets] = 1.0
+    query_x = query.to_numpy(dtype=np.int64)
+    scores = np.empty(len(query), dtype=np.float64)
+    for start in range(0, len(query), block):
+        end = min(start + block, len(query))
+        q_onehot = np.zeros((end - start, dims), dtype=np.float32)
+        q_onehot[np.arange(end - start)[:, None], query_x[start:end] + offsets] = 1.0
+        sim = q_onehot @ reference_onehot.T / d
+        if targets is None:
+            rows = np.arange(end - start)
+            sim[rows, start + rows] = -np.inf
+        nearest = np.partition(sim, -k_eff, axis=1)[:, -k_eff:]
+        scores[start:end] = 1.0 - nearest.mean(axis=1)
     return scores
 
 
 def domias_scores(
-    targets: pd.DataFrame, synth: pd.DataFrame, reference: pd.DataFrame, estimator: str = "bn"
+    targets: pd.DataFrame,
+    synth: pd.DataFrame,
+    reference: pd.DataFrame,
+    estimator: str = "bn",
+    max_indegree: int = 3,
+    equivalent_sample_size: float = 1.0,
 ) -> np.ndarray:
-    """Density-ratio scores p_G(x) / p_R(x), with the same estimator fit on `synth` (p_G)
-    and on `reference` (p_R)."""
-    raise NotImplementedError
+    """Return log density-ratio scores log p_G(x) - log p_R(x).
+
+    The same smoothed-BN procedure is independently fit to the synthetic and fixed
+    reference tables. Higher scores indicate greater membership risk. Working in log
+    space avoids numerical underflow for high-dimensional discrete rows.
+    """
+    if estimator != "bn":
+        raise ValueError("only estimator='bn' is currently implemented")
+    columns = list(synth.columns)
+    if list(reference.columns) != columns or list(targets.columns) != columns:
+        raise ValueError("targets, synth and reference must have the same ordered columns")
+    if synth.empty or reference.empty or targets.empty:
+        raise ValueError("targets, synth and reference must all contain rows")
+    cards = []
+    for column in columns:
+        values = pd.concat([synth[column], reference[column], targets[column]])
+        if not np.issubdtype(values.dtype, np.integer) or (values < 0).any():
+            raise ValueError(f"column {column!r} must contain non-negative integer codes")
+        cards.append(int(values.max()) + 1)
+
+    graph_g = learn_bn(synth, max_indegree=max_indegree)
+    graph_r = learn_bn(reference, max_indegree=max_indegree)
+    model_g = BNCPTGenerator(
+        graph_g, prior="BDeu", equivalent_sample_size=equivalent_sample_size
+    ).fit(synth, cards)
+    model_r = BNCPTGenerator(
+        graph_r, prior="BDeu", equivalent_sample_size=equivalent_sample_size
+    ).fit(reference, cards)
+    return model_g.log_prob(targets).sum(axis=1) - model_r.log_prob(targets).sum(axis=1)
 
 
 def tpr_at_fpr(scores: np.ndarray, is_member: np.ndarray, fpr: float = 0.01) -> float:
-    """True-positive rate at the threshold giving false-positive rate `fpr`."""
-    raise NotImplementedError
+    """Maximum observed TPR at a threshold whose empirical FPR does not exceed `fpr`."""
+    scores = np.asarray(scores, dtype=float)
+    labels = np.asarray(is_member, dtype=bool)
+    if scores.ndim != 1 or labels.shape != scores.shape:
+        raise ValueError("scores and is_member must be one-dimensional arrays of equal length")
+    if not 0 < fpr < 1:
+        raise ValueError("fpr must be between 0 and 1")
+    if not np.isfinite(scores).all():
+        raise ValueError("scores must be finite")
+    if labels.all() or (~labels).all():
+        raise ValueError("both members and non-members are required")
+    fprs, tprs, _ = roc_curve(labels, scores)
+    return float(tprs[fprs <= fpr].max())
+
+
+def membership_metrics(scores: np.ndarray, is_member: np.ndarray, fpr: float = 0.01) -> dict[str, float]:
+    """AUC and low-FPR detection rate for member-positive scores."""
+    scores = np.asarray(scores, dtype=float)
+    labels = np.asarray(is_member, dtype=bool)
+    if labels.all() or (~labels).all():
+        raise ValueError("both members and non-members are required")
+    return {
+        "auc": float(roc_auc_score(labels, scores)),
+        "tpr_at_fpr": tpr_at_fpr(scores, labels, fpr),
+    }

@@ -1,0 +1,36 @@
+# Stage 4: evaluate saved Stage 1/3 generators and fit only missing baselines.
+base: default.yaml
+stage: stage4
+
+grid:
+  seeds: [0, 1, 2, 3, 4]
+  datasets:
+    adult: {n: [500, 5000]}
+    child: {n: [500, 5000]}
+    insurance: {n: [500, 5000]}
+    alarm: {n: [500, 5000]}
+
+sources: [stage1, stage3]
+expected_sources:
+  stage1: [marginal, full_prefix, bn, random_dag_0, random_dag_1, random_dag_2,
+           random_dag_3, random_dag_4, bn_cpt, bn_hdp]
+  stage1_bnlearn_extra: [true_dag, full_prefix_trueorder]
+  stage3: [scsa, scsa_const_gate, scsa_two_comp, scsa_hard_backoff, scsa_no_loo]
+baselines:
+  smote: {k: 5}
+  tvae: {epochs: 300}
+
+eval:
+  # Fixed task targets; these choices must be reported with TSTR results.
+  tstr_targets:
+    adult: income
+    child: Disease
+    insurance: PropCost
+    alarm: ANAPHYLAXIS
+  n_mi_targets: 100
+  fpr: 0.01
+  vulnerability_k: 5
+  domias:
+    estimator: bn
+    max_indegree: 3
+    equivalent_sample_size: 1.0

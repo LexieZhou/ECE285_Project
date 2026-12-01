@@ -159,7 +159,8 @@ ancestors of its parents, so the model would no longer be `p(x_j | x_{pa(j)})`.
       *Added (2026-11-02):* `train_per_column_nll.npy` `[n_train, d]` (row r = row r of the
       training split), so Stage 2 loss-based MI and per-row support/vulnerability analysis
       need no reruns.
-      Neural variants only so far; baselines and SCSA raise `NotImplementedError`.
+      At the Phase 0 checkpoint only neural variants were implemented; BN baselines and
+      SCSA were added in later phases.
 - [x] `scripts/aggregate.py` collects all `metrics.json` into one `results/summary.csv`.
 
 **Phase 0 done when:** mask test passes; full-prefix on Adult-500 trains, early-stops,
@@ -351,7 +352,8 @@ contribution and present SCSA as an exploratory extension.
 
 The grid runner's `--skip-existing` skips completed runs with `metrics.json`. SCSA training also writes `scsa_resume.pt` atomically after each epoch, so restarting the same grid resumes the active hyperparameter candidate from its next epoch and continues remaining candidates. Checkpoints include optimizer, early-stopping and search state, plus random-number state. A checkpoint is validated against the run configuration before it is loaded. The checkpoint lives beside that run's outputs on DataHub; it survives pod replacement as long as the persistent course workspace is used.
 
-SMOTE and TVAE are not implemented. The Stage 3 DOMIAS/member-inference pipeline also remains to be implemented.
+SMOTE, TVAE, and the DOMIAS evaluation pipeline have since been implemented for Stage 4;
+their runs and analysis remain pending.
 
 **Protocol fix (2026-11-28): SCSA training-row NLL uses raw support.** SCSA still trains
 with leave-one-out support (invariant 5). But every evaluation now feeds the gate raw
@@ -402,6 +404,11 @@ preserved under `results/stage3_pre_loo_fix_20261130/` for reference.
       (Data logged as `scsa_gate_by_support` in each run's `metrics.json`; summary below.)
 
 ### 3.3 Membership-inference pipeline
+
+**Implementation status (2026-11-30):** The reusable DOMIAS density-ratio, AUC/TPR, and
+random/outlier target evaluation code is now in the Stage 4 pipeline. This section remains
+incomplete until the pipeline runs on the experiment grid and results are aggregated.
+
 - [ ] Targets: (a) **random** — 100 members + 100 non-members; (b) **outlier** — top
       members/non-members by vulnerability score. Non-members drawn from held-out data.
 - [ ] DOMIAS (van Breugel et al., 2023): score = `p_G(x) / p_R(x)`, with `p_G` fit on
@@ -443,12 +450,25 @@ remain the primary established evidence; SCSA is exploratory.
 
 ## Phase 4 — Full experiments and baselines (Nov 24 – Dec 5)
 
-**Recommended run order:** first implement the baseline and evaluation stubs below, then
-pilot one dataset/size and verify saved outputs. Reuse completed Stage 1/3 checkpoints and
+**Recommended run order:** install the optional baseline dependencies, run a dry-run and
+then pilot one dataset/size to verify saved outputs. Reuse completed Stage 1/3 samples and
 synthetic samples where available; do not rerun completed likelihood-model grids just to
 compute fidelity/privacy metrics. After the pilot, run the final comparison grid for the
 planned datasets, sizes, and five seeds. `configs/stage4.yaml` and an evaluation
-orchestration script are not present yet and should be added before the full run.
+orchestration script are now prepared. The proposed final table uses n=500 and n=5000 for
+all four datasets and five seeds. This means about 660 evaluations of saved Stage 1/3
+samples, plus 80 new baseline fits (SMOTE and TVAE × four datasets × two sizes × five
+seeds). TabSyn is excluded from this pass. Run the Adult n=500 seed-0 pilot first; only
+launch the full grid after checking its outputs and confirming the BN target columns below.
+
+The proposed TSTR targets are Adult `income`, CHILD `Disease`, INSURANCE `PropCost`, and
+ALARM `ANAPHYLAXIS`. TVD compares synthetic data with the held-out test table. DOMIAS fits
+the same smoothed, learned-BN density estimator separately on synthetic and fixed reference
+data, then scores random and top-vulnerability member/nonmember targets. The reference
+and test splits are not used to fit the generator. The 1%-FPR statistic is noisy with 100
+nonmembers per seed, so pool scores across seeds and report cluster-bootstrap intervals.
+The evaluation and summary entry points are `scripts/run_stage4.py` and
+`scripts/summarize_stage4.py`.
 
 - [ ] Non-likelihood baselines on the same discretized tables:
   - [ ] SMOTE-style generator (interpolate a row with one of its k-NN; for

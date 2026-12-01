@@ -24,7 +24,7 @@ from tabstruct.baselines.smote import SMOTEGenerator
 from tabstruct.baselines.tvae import TVAEGenerator
 from tabstruct.data.splits import make_splits
 from tabstruct.eval.fidelity import tstr, tvd_marginals
-from tabstruct.eval.privacy import domias_scores, membership_metrics, vulnerability_scores
+from tabstruct.eval.privacy import domias_scores, membership_metrics, select_membership_targets
 from tabstruct.utils import load_config, run_dir, save_json
 
 
@@ -60,45 +60,44 @@ def _validate_sample(sample: pd.DataFrame, splits) -> pd.DataFrame:
     return pd.DataFrame(x, columns=splits.columns)
 
 
-def _make_baseline_sample(variant: str, splits, cfg: dict[str, Any], seed: int) -> pd.DataFrame:
+def _baseline_settings(variant: str, n_train: int, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Resolved hyperparameters of a Stage 4 baseline; saved in its metrics.json."""
     settings = cfg["baselines"][variant]
     if variant == "smote":
-        generator = SMOTEGenerator(k=int(settings.get("k", 5)))
-    elif variant == "tvae":
-        generator = TVAEGenerator(epochs=int(settings.get("epochs", 300)), seed=seed)
+        return {"k": int(settings.get("k", 5))}
+    if variant == "tvae":
+        batch_size = int(settings.get("batch_size", 500))
+        min_steps = int(settings.get("min_steps_per_epoch", 10))
+        return {
+            "epochs": int(settings.get("epochs", 300)),
+            "batch_size": batch_size,
+            "min_steps_per_epoch": min_steps,
+            "batch_size_used": TVAEGenerator.effective_batch_size(n_train, batch_size, min_steps),
+        }
+    raise ValueError(f"unknown Stage 4 baseline {variant!r}")
+
+
+def _make_baseline_sample(variant: str, splits, cfg: dict[str, Any], seed: int) -> pd.DataFrame:
+    settings = _baseline_settings(variant, len(splits.train), cfg)
+    if variant == "smote":
+        generator = SMOTEGenerator(k=settings["k"])
     else:
-        raise ValueError(f"unknown Stage 4 baseline {variant!r}")
+        generator = TVAEGenerator(
+            epochs=settings["epochs"], seed=seed, batch_size=settings["batch_size"],
+            min_steps_per_epoch=settings["min_steps_per_epoch"],
+        )
     generator.fit(splits.train, splits.cardinalities)
     return generator.sample(len(splits.train), seed)
 
 
 def _membership_targets(splits, seed: int, cfg: dict[str, Any]):
-    count = min(int(cfg["eval"]["n_mi_targets"]), len(splits.train), len(splits.test))
-    rng = np.random.default_rng(np.random.SeedSequence([seed, 47021]))
-    random_members = rng.choice(len(splits.train), size=count, replace=False)
-    random_nonmembers = rng.choice(len(splits.test), size=count, replace=False)
-    member_vulnerability = vulnerability_scores(
-        splits.train, k=int(cfg["eval"].get("vulnerability_k", 5))
-    )
-    nonmember_vulnerability = vulnerability_scores(
+    return select_membership_targets(
         splits.train,
-        targets=splits.test,
+        splits.test,
+        count=int(cfg["eval"]["n_mi_targets"]),
+        seed=seed,
         k=int(cfg["eval"].get("vulnerability_k", 5)),
     )
-    outlier_members = np.argsort(-member_vulnerability, kind="stable")[:count]
-    outlier_nonmembers = np.argsort(-nonmember_vulnerability, kind="stable")[:count]
-    targets = {
-        "random": pd.concat(
-            [splits.train.iloc[random_members], splits.test.iloc[random_nonmembers]],
-            ignore_index=True,
-        ),
-        "outlier": pd.concat(
-            [splits.train.iloc[outlier_members], splits.test.iloc[outlier_nonmembers]],
-            ignore_index=True,
-        ),
-    }
-    labels = np.r_[np.ones(count, dtype=bool), np.zeros(count, dtype=bool)]
-    return targets, labels
 
 
 def _evaluate(
@@ -115,10 +114,15 @@ def _evaluate(
     }
     if not privacy_only:
         target_name = cfg["eval"]["tstr_targets"][cfg["run_dataset"]]
+        # Schema class count, so the AUC definition never depends on which classes a
+        # generator's samples happen to contain.
+        n_classes = splits.cardinalities[splits.columns.index(target_name)]
         result.update({
             "tvd_test": tvd_marginals(splits.test, sample),
-            "tstr": tstr(sample, splits.test, target_name, seed=seed),
-            "tstr_real_train_reference": tstr(splits.train, splits.test, target_name, seed=seed),
+            "tstr": tstr(sample, splits.test, target_name, seed=seed, n_classes=n_classes),
+            "tstr_real_train_reference": tstr(
+                splits.train, splits.test, target_name, seed=seed, n_classes=n_classes
+            ),
             "tstr_target": target_name,
         })
     targets, labels = _membership_targets(splits, seed, cfg)
@@ -126,6 +130,7 @@ def _evaluate(
     combined_targets = pd.concat([targets["random"], targets["outlier"]], ignore_index=True)
     all_scores = domias_scores(
         combined_targets, sample, splits.reference,
+        cardinalities=splits.cardinalities,
         estimator=domias_cfg.get("estimator", "bn"),
         max_indegree=int(domias_cfg.get("max_indegree", 3)),
         equivalent_sample_size=float(domias_cfg.get("equivalent_sample_size", 1.0)),
@@ -279,7 +284,10 @@ def main() -> None:
                     sample = _make_baseline_sample(variant, splits, cfg, seed)
                     sample = _validate_sample(sample, splits)
                     _write_csv_atomic(sample, sample_path)
-                source_metrics: dict[str, Any] = {"source_stage": "new_baseline"}
+                source_metrics: dict[str, Any] = {
+                    "source_stage": "new_baseline",
+                    "baseline_settings": _baseline_settings(variant, len(splits.train), cfg),
+                }
             else:
                 sample = pd.read_csv(source / "samples.csv")
                 sample = _validate_sample(sample, splits)

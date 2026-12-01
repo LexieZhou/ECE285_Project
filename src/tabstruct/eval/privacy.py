@@ -59,10 +59,57 @@ def vulnerability_scores(
     return scores
 
 
+def select_membership_targets(
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    count: int,
+    seed: int,
+    k: int = 5,
+) -> tuple[dict[str, pd.DataFrame], np.ndarray]:
+    """Member/non-member MI targets: `random` and top-vulnerability `outlier` sets.
+
+    Returns `({"random": df, "outlier": df}, labels)`. Each frame has `count` members
+    (rows of `train`) followed by `count` non-members (rows of `test`); `labels` marks
+    members with True.
+
+    Outlier targets are the top-`count` rows by `vulnerability_scores` (against `train`,
+    with self-exclusion for members). They are taken from two candidate pools of
+    **equal size** m = min(len(train), len(test)), each a seeded random subset. If the
+    pools differed in size, the top of the larger pool would be more extreme, and a
+    generator that never saw `train` could still separate the two groups.
+    """
+    count = min(count, len(train), len(test))
+    if count < 1:
+        raise ValueError("count must be positive and both tables must contain rows")
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 47021]))
+    random_members = rng.choice(len(train), size=count, replace=False)
+    random_nonmembers = rng.choice(len(test), size=count, replace=False)
+
+    pool_size = min(len(train), len(test))
+    member_pool = np.sort(rng.choice(len(train), size=pool_size, replace=False))
+    nonmember_pool = np.sort(rng.choice(len(test), size=pool_size, replace=False))
+    member_vulnerability = vulnerability_scores(train, k=k)[member_pool]
+    nonmember_vulnerability = vulnerability_scores(train, k=k, targets=test.iloc[nonmember_pool])
+    outlier_members = member_pool[np.argsort(-member_vulnerability, kind="stable")[:count]]
+    outlier_nonmembers = nonmember_pool[np.argsort(-nonmember_vulnerability, kind="stable")[:count]]
+
+    targets = {
+        "random": pd.concat(
+            [train.iloc[random_members], test.iloc[random_nonmembers]], ignore_index=True
+        ),
+        "outlier": pd.concat(
+            [train.iloc[outlier_members], test.iloc[outlier_nonmembers]], ignore_index=True
+        ),
+    }
+    labels = np.r_[np.ones(count, dtype=bool), np.zeros(count, dtype=bool)]
+    return targets, labels
+
+
 def domias_scores(
     targets: pd.DataFrame,
     synth: pd.DataFrame,
     reference: pd.DataFrame,
+    cardinalities: list[int],
     estimator: str = "bn",
     max_indegree: int = 3,
     equivalent_sample_size: float = 1.0,
@@ -72,6 +119,11 @@ def domias_scores(
     The same smoothed-BN procedure is independently fit to the synthetic and fixed
     reference tables. Higher scores indicate greater membership risk. Working in log
     space avoids numerical underflow for high-dimensional discrete rows.
+
+    `cardinalities` are the schema's per-column category counts (original column order).
+    They must be passed explicitly rather than inferred from the observed codes: the BDeu
+    pseudo-count ess / (r * q) depends on r, so inferring r would smooth each generator's
+    density differently depending on which categories its samples happen to contain.
     """
     if estimator != "bn":
         raise ValueError("only estimator='bn' is currently implemented")
@@ -80,12 +132,15 @@ def domias_scores(
         raise ValueError("targets, synth and reference must have the same ordered columns")
     if synth.empty or reference.empty or targets.empty:
         raise ValueError("targets, synth and reference must all contain rows")
-    cards = []
-    for column in columns:
+    if len(cardinalities) != len(columns):
+        raise ValueError("cardinalities must have one entry per column")
+    cards = [int(card) for card in cardinalities]
+    for column, card in zip(columns, cards):
         values = pd.concat([synth[column], reference[column], targets[column]])
         if not np.issubdtype(values.dtype, np.integer) or (values < 0).any():
             raise ValueError(f"column {column!r} must contain non-negative integer codes")
-        cards.append(int(values.max()) + 1)
+        if (values >= card).any():
+            raise ValueError(f"column {column!r} contains a code >= its cardinality {card}")
 
     graph_g = learn_bn(synth, max_indegree=max_indegree)
     graph_r = learn_bn(reference, max_indegree=max_indegree)

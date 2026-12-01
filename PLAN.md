@@ -461,8 +461,8 @@ samples, plus 80 new baseline fits (SMOTE and TVAE × four datasets × two sizes
 seeds). TabSyn is excluded from this pass. Run the Adult n=500 seed-0 pilot first; only
 launch the full grid after checking its outputs and confirming the BN target columns below.
 
-The proposed TSTR targets are Adult `income`, CHILD `Disease`, INSURANCE `PropCost`, and
-ALARM `ANAPHYLAXIS`. TVD compares synthetic data with the held-out test table. DOMIAS fits
+The TSTR targets are Adult `income`, CHILD `Disease`, INSURANCE `AntiTheft`, and ALARM
+`TPR` (confirmed 2026-11-30; see *TSTR targets* under the protocol fixes below). TVD compares synthetic data with the held-out test table. DOMIAS fits
 the same smoothed, learned-BN density estimator separately on synthetic and fixed reference
 data, then scores random and top-vulnerability member/nonmember targets. The reference
 and test splits are not used to fit the generator. The 1%-FPR statistic is noisy with 100
@@ -470,10 +470,58 @@ nonmembers per seed, so pool scores across seeds and report cluster-bootstrap in
 The evaluation and summary entry points are `scripts/run_stage4.py` and
 `scripts/summarize_stage4.py`.
 
+**Protocol fixes (2026-11-30), made before any Stage 4 grid run:**
+- *Outlier MI targets.* Members were the top 100 of n training rows by vulnerability,
+  and non-members the top 100 of all 10,000 test rows. The top of the larger pool is far
+  more isolated. So a generator that never saw `train` (fresh true-BN samples) still got
+  outlier DOMIAS AUC 0.65–0.71 on INSURANCE n=500. Now both groups come from seeded
+  random candidate pools of equal size m = min(n_train, n_test)
+  (`privacy.select_membership_targets`). Re-checked with 12 seeds of that null
+  generator, outlier AUC is 0.49–0.51 (CHILD n=500/5000, INSURANCE n=500). Random
+  targets are unchanged.
+- *TSTR AUC definition.* AUC used to switch between binary, multiclass and unavailable
+  depending on which target classes a generator's samples contained. It is now fixed by
+  the target's schema cardinality K: probabilities are padded to K classes; K=2 gives
+  binary AUC of class 1; K>2 gives one-vs-rest AUC weighted by test support. A
+  single-class synthetic target is scored as a constant predictor (AUC 0.5) instead of
+  being dropped. `tstr_n_classes` and `tstr_n_synth_classes` are logged.
+- *TVAE batch size.* With SDV's default batch of 500, n=500 gets one gradient step per
+  epoch (300 in total). The batch is now min(500, ceil(n/10)), giving 10 steps per epoch
+  for every n ≤ 5000. The resolved settings are saved as `baseline_settings` in
+  `metrics.json`.
+- *DOMIAS cardinalities.* The BN density estimators now use the schema cardinalities.
+  Before, they used cardinalities inferred from the observed codes, which changed the
+  BDeu pseudo-counts per generator.
+- `summarize_stage4.py` now matches the `results/stage4/<dataset>/n<n>/<variant>/seed<s>/`
+  layout. It previously found no runs.
+- *TSTR targets.* The proposed ALARM `ANAPHYLAXIS` had a 1% positive rate: about 5
+  positives at n=500, majority-class accuracy 0.990, and the Bayes-optimal accuracy was
+  no higher than that. INSURANCE `PropCost` had a smallest class of 1.7% (about 8 rows at
+  n=500) and weak signal: Bayes-optimal accuracy 0.720 against a majority-class accuracy
+  of 0.563. Both are replaced. Targets were chosen using only the ground-truth networks:
+  exact marginals from variable elimination, plus Bayes-optimal p(y | all other columns)
+  on a fresh 50k forward sample (seed 20261130, not SPLIT_SEED or a run seed). No
+  test, reference or training data was used. Criteria: smallest class ≥ 10%;
+  Bayes-optimal accuracy well above both the majority class and the best single-feature
+  predictor, so that the target depends on several columns.
+
+  | Target | K | Class probabilities | Majority acc | Best single-feature acc | Bayes acc | Bayes AUC | Markov blanket size |
+  |---|---|---|---|---|---|---|---|
+  | ALARM `TPR` | 3 | .307/.396/.297 | .396 | .597 | .727 | .881 | 7 |
+  | CHILD `Disease` (kept) | 6 | .048/.333/.291/.226/.051/.051 | .333 | .563 | .890 | .984 | 8 |
+  | INSURANCE `AntiTheft` | 2 | .419/.581 | .581 | .810 | .890 | .942 | 5 |
+
+  Rejected alternatives: ALARM `HYPOVOLEMIA` (the single feature `LVEDVOLUME` already
+  reaches Bayes accuracy), ALARM `BP`, INSURANCE `DrivQuality`. `Disease` is kept
+  although three of its classes are about 5% each (about 24 rows at n=500): weighted
+  one-vs-rest AUC gives these classes little weight. Report TSTR accuracy next to its
+  majority-class baseline.
+
 - [ ] Non-likelihood baselines on the same discretized tables:
   - [ ] SMOTE-style generator (interpolate a row with one of its k-NN; for
         categoricals pick either parent's value). ~30 lines, no label needed.
-  - [ ] TVAE (`sdv` `TVAESynthesizer` or `synthcity`), default hyperparameters.
+  - [ ] TVAE (`sdv` `TVAESynthesizer`), default hyperparameters except the n-scaled
+        batch size (see protocol fixes above).
   - [ ] TabSyn — only if time permits.
 - [ ] Metrics for **every** model (synthetic set size = n):
   - TVD: average over 1-way and 2-way marginals.

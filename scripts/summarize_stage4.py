@@ -16,7 +16,6 @@ from scipy.stats import t as student_t
 
 from tabstruct.eval.privacy import membership_metrics
 
-
 METRIC_PATHS = {
     "test_nll": "source_nll_test",
     "tvd_mean": "tvd_test.tvd_mean",
@@ -99,9 +98,10 @@ def main() -> None:
     rows = []
     score_data: dict[tuple, dict[str, tuple[np.ndarray, np.ndarray]]] = {}
     root = Path(args.results)
-    for path in sorted(root.glob("*/*/n*/*/seed*/metrics.json")):
+    # Layout under `root` (e.g. results/stage4): <dataset>/n<n>/<variant>/seed<s>/metrics.json
+    for path in sorted(root.glob("*/n*/*/seed*/metrics.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
-        dataset, n_tag, variant, seed_tag = path.relative_to(root).parts
+        dataset, n_tag, variant, seed_tag = path.parent.relative_to(root).parts
         key = (dataset, n_tag.removeprefix("n"), variant)
         row = {"dataset": dataset, "n": key[1], "variant": variant,
                "seed": int(seed_tag.removeprefix("seed"))}

@@ -18,16 +18,19 @@ expected_sources:
   stage3: [scsa, scsa_const_gate, scsa_two_comp, scsa_hard_backoff, scsa_no_loo]
 baselines:
   smote: {k: 5}
-  tvae: {epochs: 300}
+  # batch = min(batch_size, ceil(n / min_steps_per_epoch)): 10 steps/epoch at every n <= 5000
+  tvae: {epochs: 300, batch_size: 500, min_steps_per_epoch: 10}
 baseline_variants: [smote, tvae]
 
 eval:
   # Fixed task targets; these choices must be reported with TSTR results.
+  # Chosen from the true networks only (min class >= 10%, Bayes-optimal accuracy well
+  # above majority and best single feature); see PLAN.md Stage 4 protocol fixes.
   tstr_targets:
     adult: income
     child: Disease
-    insurance: PropCost
-    alarm: ANAPHYLAXIS
+    insurance: AntiTheft
+    alarm: TPR
   n_mi_targets: 100
   fpr: 0.01
   vulnerability_k: 5

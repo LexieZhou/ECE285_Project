@@ -46,12 +46,21 @@ def tstr(
     test: pd.DataFrame,
     target: str,
     seed: int = 0,
+    n_classes: int | None = None,
 ) -> dict[str, float | int | str | None]:
     """Train a gradient-boosted classifier on synthetic rows, evaluate on real test rows.
 
     All predictors are one-hot encoded because columns contain category codes rather than
-    continuous numeric values. The highest target code is treated as the positive class
-    for binary AUC. For multiclass targets, weighted one-vs-rest AUC is reported.
+    continuous numeric values. `n_classes` is the target's schema cardinality K (codes
+    0..K-1); pass it so the metric definition is fixed per dataset. If omitted it is
+    inferred from the codes present in both tables.
+
+    The AUC definition depends only on K, never on which classes the synthetic data
+    contains. Predicted probabilities are padded with zeros for classes absent from the
+    synthetic target. For K = 2, AUC scores class 1 against class 0. For K > 2, it is the
+    one-vs-rest AUC weighted by test-class support; classes absent from the test set have
+    zero weight. If the synthetic target has a single class, the classifier is that
+    constant prediction (AUC 0.5), so degenerate generators are not dropped from averages.
     """
     if target not in synth or target not in test:
         raise ValueError(f"target {target!r} must be a column in both tables")
@@ -61,45 +70,55 @@ def tstr(
     if synth.empty or test.empty:
         raise ValueError("synthetic and test tables must both contain rows")
 
-    x_train, y_train = synth[features], synth[target].to_numpy()
-    x_test, y_test = test[features], test[target].to_numpy()
+    x_train, y_train = synth[features], synth[target].to_numpy(dtype=np.int64)
+    x_test, y_test = test[features], test[target].to_numpy(dtype=np.int64)
+    if n_classes is None:
+        n_classes = int(max(y_train.max(), y_test.max())) + 1
+    if n_classes < 2:
+        raise ValueError("TSTR requires a target with at least two classes")
+    for name, y in (("synthetic", y_train), ("test", y_test)):
+        if y.min() < 0 or y.max() >= n_classes:
+            raise ValueError(f"{name} target codes must lie in 0..{n_classes - 1}")
+
     classes = np.unique(y_train)
     if len(classes) < 2:
-        return {"tstr_accuracy": None, "tstr_auc": None,
-                "tstr_status": "synthetic target has fewer than two classes",
-                "tstr_n_train": len(synth)}
-
-    # Fit the encoder on synthetic training rows only; unseen test categories are handled
-    # as all-zero one-hot blocks rather than leaking test feature values into preprocessing.
-    categories = [np.sort(x_train[col].unique()) for col in features]
-    encoder = OneHotEncoder(categories=categories, handle_unknown="ignore", sparse_output=False)
-    train_encoded = encoder.fit_transform(x_train)
-    test_encoded = encoder.transform(x_test)
-    clf = HistGradientBoostingClassifier(
-        max_iter=100, learning_rate=0.1, max_leaf_nodes=31,
-        l2_regularization=1.0, random_state=seed,
-    )
-    clf.fit(train_encoded, y_train)
-    pred = clf.predict(test_encoded)
-    accuracy = float(accuracy_score(y_test, pred))
+        probabilities = np.zeros((len(test), n_classes))
+        probabilities[:, classes[0]] = 1.0
+        pred = np.full(len(test), classes[0])
+        status = "synthetic target has one class; constant predictor"
+    else:
+        # Fit the encoder on synthetic rows only; unseen test categories become all-zero
+        # one-hot blocks rather than leaking test feature values into preprocessing.
+        categories = [np.sort(x_train[col].unique()) for col in features]
+        encoder = OneHotEncoder(categories=categories, handle_unknown="ignore", sparse_output=False)
+        train_encoded = encoder.fit_transform(x_train)
+        test_encoded = encoder.transform(x_test)
+        clf = HistGradientBoostingClassifier(
+            max_iter=100, learning_rate=0.1, max_leaf_nodes=31,
+            l2_regularization=1.0, random_state=seed,
+        )
+        clf.fit(train_encoded, y_train)
+        pred = clf.predict(test_encoded)
+        probabilities = np.zeros((len(test), n_classes))
+        probabilities[:, clf.classes_.astype(np.int64)] = clf.predict_proba(test_encoded)
+        status = "ok"
 
     auc: float | None
-    status = "ok"
-    try:
-        probabilities = clf.predict_proba(test_encoded)
-        if len(clf.classes_) == 2:
-            positive = clf.classes_[-1]
-            auc = float(roc_auc_score(y_test == positive, probabilities[:, -1]))
-        else:
-            auc = float(roc_auc_score(
-                y_test, probabilities, labels=clf.classes_, multi_class="ovr", average="weighted"
-            ))
-    except ValueError as exc:
-        auc, status = None, f"AUC unavailable: {exc}"
+    present = np.unique(y_test)
+    if len(present) < 2:
+        auc, status = None, "AUC unavailable: test target has a single class"
+    elif n_classes == 2:
+        auc = float(roc_auc_score(y_test == 1, probabilities[:, 1]))
+    else:
+        weights = np.array([(y_test == c).sum() for c in present], dtype=float)
+        per_class = [roc_auc_score(y_test == c, probabilities[:, c]) for c in present]
+        auc = float(np.average(per_class, weights=weights))
     return {
-        "tstr_accuracy": accuracy,
+        "tstr_accuracy": float(accuracy_score(y_test, pred)),
         "tstr_auc": auc,
         "tstr_status": status,
         "tstr_n_train": len(synth),
+        "tstr_n_classes": int(n_classes),
+        "tstr_n_synth_classes": len(classes),
         "tstr_target": target,
     }

@@ -1,10 +1,17 @@
-"""TVAE baseline (SDV `TVAESynthesizer`) on the discretized table, default hyperparameters.
+"""TVAE baseline (SDV `TVAESynthesizer`) on the discretized table.
+
+SDV defaults except the batch size: SDV's default of 500 gives one gradient step per
+epoch at n = 500 (300 steps in total), so TVAE would be undertrained at small n, looking
+worse on fidelity and better on privacy for that reason alone. The batch size is
+min(batch_size, ceil(n / min_steps_per_epoch)), so with the defaults every n <= 5000 gets
+10 steps per epoch and the same total number of gradient steps.
 
 Requires the `baselines` extra: pip install -e ".[baselines]".
 """
 
 from __future__ import annotations
 
+import math
 import random
 
 import numpy as np
@@ -12,9 +19,25 @@ import pandas as pd
 
 
 class TVAEGenerator:
-    def __init__(self, epochs: int = 300, seed: int = 0):
+    def __init__(
+        self,
+        epochs: int = 300,
+        seed: int = 0,
+        batch_size: int = 500,
+        min_steps_per_epoch: int = 10,
+    ):
         self.epochs = epochs
         self.seed = seed
+        self.batch_size = batch_size
+        self.min_steps_per_epoch = min_steps_per_epoch
+
+    @staticmethod
+    def effective_batch_size(n: int, batch_size: int = 500, min_steps_per_epoch: int = 10) -> int:
+        """Batch size giving at least `min_steps_per_epoch` steps per epoch, capped at
+        `batch_size`."""
+        if n < 1 or batch_size < 1 or min_steps_per_epoch < 1:
+            raise ValueError("n, batch_size and min_steps_per_epoch must be positive")
+        return max(1, min(batch_size, math.ceil(n / min_steps_per_epoch)))
 
     def fit(self, train: pd.DataFrame, cardinalities: list[int]) -> TVAEGenerator:
         if len(cardinalities) != train.shape[1]:
@@ -51,7 +74,12 @@ class TVAEGenerator:
             for column in self.columns:
                 metadata.update_column(column_name=column, sdtype="categorical")
 
-        self.synthesizer = TVAESynthesizer(metadata, epochs=self.epochs)
+        self.batch_size_used = self.effective_batch_size(
+            len(train), self.batch_size, self.min_steps_per_epoch
+        )
+        self.synthesizer = TVAESynthesizer(
+            metadata, epochs=self.epochs, batch_size=self.batch_size_used
+        )
         self._seed_everything(self.seed)
         self.synthesizer.fit(self.value_train)
         return self

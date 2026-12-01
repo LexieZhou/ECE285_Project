@@ -494,6 +494,29 @@ The evaluation and summary entry points are `scripts/run_stage4.py` and
   BDeu pseudo-counts per generator.
 - `summarize_stage4.py` now matches the `results/stage4/<dataset>/n<n>/<variant>/seed<s>/`
   layout. It previously found no runs.
+- *Exact-duplicate MI targets (reporting only; main metric unchanged).* Some random
+  non-members equal a training row exactly: on CHILD about 5–6% at n=500 and 22% at
+  n=5000. No attack that sees only row values can separate them from members, so they
+  cap the attainable AUC (about 1 − p/2) and make it fall with n for reasons unrelated
+  to the generator. `domias_random` / `domias_outlier` still use **all** targets. Each
+  now also logs `dup_rate_member` / `dup_rate_nonmember`: the fraction of targets with
+  another identical training row (leave-one-out for members). A secondary
+  `domias_<mode>_unique` AUC uses only targets with no such row, and the same rule
+  applies to members and non-members. Dropping only duplicated non-members would leave
+  them rarer than members, and a frequency-only attack would then reach AUC ≈ 0.8 under
+  the null (`test_unique_subset_rule_is_symmetric_under_null`). Only AUC is reported
+  for the unique subset (after filtering, 1% FPR is under one non-member per seed).
+  Any cross-n or cross-dataset MI comparison, and the RQ3 support analysis, must be
+  checked on the unique subset.
+- *Stage 4 runner.* (a) A run is skipped only if its `metrics.json` holds every metric
+  of the current mode, recorded as `eval_mode`. Previously, any existing `metrics.json`
+  was skipped, so a `--privacy-only` run silently blocked TVD/TSTR. (b) The mode comes
+  from `eval.privacy_only` in the config (`stage3_mi.yaml` sets it). A config without
+  `tstr_targets` now fails with a clear message instead of `KeyError`. (c) Only source
+  variants listed in `expected_sources` are evaluated, and the runner refuses to start
+  if two tasks would write the same output dir. `smote`/`tvae` were removed from
+  `stage3.yaml`: they were never implemented in `train.py`, and Stage 4 fits them.
+  (d) Each output dir now also saves its resolved `config.yaml`.
 - *TSTR targets.* The proposed ALARM `ANAPHYLAXIS` had a 1% positive rate: about 5
   positives at n=500, majority-class accuracy 0.990, and the Bayes-optimal accuracy was
   no higher than that. INSURANCE `PropCost` had a smallest class of 1.7% (about 8 rows at

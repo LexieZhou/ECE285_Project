@@ -12,9 +12,23 @@ import pytest
 
 from tabstruct.baselines.tvae import TVAEGenerator
 from tabstruct.eval.fidelity import tstr
-from tabstruct.eval.privacy import domias_scores, select_membership_targets, vulnerability_scores
+from tabstruct.eval.privacy import (
+    domias_scores,
+    loo_duplicate_counts,
+    select_membership_targets,
+    unique_subset_auc,
+    vulnerability_scores,
+)
+from tabstruct.utils import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_run_stage4():
+    spec = importlib.util.spec_from_file_location("run_stage4", ROOT / "scripts/run_stage4.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _iid_table(n: int, seed: int, d: int = 8, card: int = 4) -> pd.DataFrame:
@@ -147,7 +161,8 @@ def test_summarize_stage4_reads_results_layout(tmp_path):
         ))
         labels = [True] * 10 + [False] * 10
         (out / "domias_scores.json").write_text(json.dumps({
-            mode: {"scores": rng.normal(size=20).tolist(), "is_member": labels}
+            mode: {"scores": rng.normal(size=20).tolist(), "is_member": labels,
+                   "loo_duplicates": [0] * 8 + [1, 2] + [0] * 7 + [3, 0, 1]}
             for mode in ("random", "outlier")
         }))
     csv = tmp_path / "summary.csv"
@@ -162,12 +177,133 @@ def test_summarize_stage4_reads_results_layout(tmp_path):
     assert (row["dataset"], row["n"], row["variant"], row["n_seeds"]) == ("child", 500, "smote", 3)
     assert row["tvd_mean"] == pytest.approx(0.11)
     assert row["domias_random_n_seeds"] == 3
+    assert row["domias_random_unique_n_seeds"] == 3
+    assert 0.0 <= row["domias_random_unique_pooled_auc"] <= 1.0
+    assert "domias_random_unique_pooled_tpr_at_fpr" not in summary.columns
 
 
 def test_run_stage4_uses_shared_target_selection():
-    spec = importlib.util.spec_from_file_location("run_stage4", ROOT / "scripts/run_stage4.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _load_run_stage4()
     assert module.select_membership_targets is select_membership_targets
     settings = module._baseline_settings("tvae", 500, {"baselines": {"tvae": {"epochs": 300}}})
     assert settings["batch_size_used"] == 50
+
+
+# --- exact-duplicate targets (reported next to the unchanged main MI metric) ----------
+
+def test_loo_duplicate_counts_excludes_the_member_itself():
+    train = pd.DataFrame({"a": [0, 0, 1], "b": [1, 1, 2]})
+    targets = pd.DataFrame({"a": [0, 1, 0, 2], "b": [1, 2, 1, 2]})
+    is_member = np.array([True, True, False, False])
+    # member (0,1): one other copy; member (1,2): unique; non-member (0,1): two copies.
+    assert loo_duplicate_counts(train, targets, is_member).tolist() == [1, 0, 2, 0]
+    with pytest.raises(ValueError, match="does not occur in train"):
+        loo_duplicate_counts(train, targets, np.array([True, True, False, True]))
+
+
+def test_unique_subset_rule_is_symmetric_under_null():
+    """A generator-free attack that scores rows by how common they are must get AUC ~0.5.
+
+    Members and non-members come from one distribution with many exact duplicates. If
+    only duplicated non-members were dropped, the remaining non-members would be rarer
+    than the members, and this attack would separate them.
+    """
+    symmetric, asymmetric = [], []
+    for seed in range(20):
+        train, test = _iid_table(300, seed, d=7, card=3), _iid_table(3000, 100 + seed, d=7, card=3)
+        targets, labels = select_membership_targets(train, test, count=100, seed=seed)
+        frame = targets["random"]
+        population = _iid_table(20000, 900 + seed, d=7, card=3).value_counts()
+        commonness = population.reindex(pd.MultiIndex.from_frame(frame), fill_value=0)
+        scores = commonness.to_numpy(dtype=float)
+        loo = loo_duplicate_counts(train, frame, labels)
+        symmetric.append(unique_subset_auc(scores, labels, loo)["auc"])
+        keep = labels | (loo == 0)
+        from sklearn.metrics import roc_auc_score
+        asymmetric.append(roc_auc_score(labels[keep], scores[keep]))
+    # ~70% of non-members here duplicate a training row.
+    assert abs(np.mean(symmetric) - 0.5) < 0.03
+    assert np.mean(asymmetric) > 0.7
+
+
+def test_evaluate_reports_duplicates_and_every_required_key():
+    from types import SimpleNamespace
+
+    module = _load_run_stage4()
+    train = _iid_table(200, 0, d=5, card=3)
+    test = _iid_table(400, 1, d=5, card=3)
+    splits = SimpleNamespace(
+        train=train, test=test, reference=_iid_table(400, 2, d=5, card=3),
+        columns=list(train.columns), cardinalities=[3] * 5,
+    )
+    cfg = {"run_dataset": "toy", "eval": {"n_mi_targets": 50, "fpr": 0.01,
+                                          "vulnerability_k": 5, "tstr_targets": {"toy": "c0"}}}
+    sample = _iid_table(200, 3, d=5, card=3)
+    for privacy_only, mode in ((True, "privacy_only"), (False, "full")):
+        result = module._evaluate(sample, splits, cfg, seed=0, privacy_only=privacy_only)
+        assert module._missing_keys(result, mode) == []
+        arrays = result["_domias_score_arrays"]["random"]
+        loo = np.asarray(arrays["loo_duplicates"])
+        labels = np.asarray(arrays["is_member"])
+        assert result["domias_random"]["dup_rate_nonmember"] == pytest.approx((loo[~labels] > 0).mean())
+        unique = result["domias_random_unique"]
+        assert unique["n_members"] + unique["n_nonmembers"] == int((loo == 0).sum())
+    # This table is small enough that some non-members duplicate training rows.
+    assert result["domias_random"]["dup_rate_nonmember"] > 0
+
+
+# --- run_stage4 skip logic and output layout --------------------------------------
+
+def test_privacy_only_metrics_do_not_count_as_a_full_run():
+    module = _load_run_stage4()
+    privacy = {key: {} for key in module.PRIVACY_KEYS}
+    full = {**privacy, **{key: {} for key in module.FIDELITY_KEYS}}
+    assert module._missing_keys(privacy, "privacy_only") == []
+    assert set(module._missing_keys(privacy, "full")) == set(module.FIDELITY_KEYS)
+    assert module._missing_keys(full, "privacy_only") == []
+    assert module._missing_keys(None, "full") == list(module.REQUIRED_KEYS["full"])
+    # Results from before the duplicate-target metrics existed are redone, not skipped.
+    old = {k: v for k, v in full.items() if not k.endswith("_unique")}
+    assert module._missing_keys(old, "full") == ["domias_random_unique", "domias_outlier_unique"]
+
+
+def test_eval_mode_comes_from_config():
+    module = _load_run_stage4()
+    assert module._resolve_privacy_only(load_config(ROOT / "configs/stage3_mi.yaml"), False)
+    stage4 = load_config(ROOT / "configs/stage4.yaml")
+    assert not module._resolve_privacy_only(stage4, False)
+    assert module._resolve_privacy_only(stage4, True)
+    with pytest.raises(SystemExit, match="tstr_targets"):
+        module._resolve_privacy_only({"eval": {"n_mi_targets": 100}}, False)
+
+
+def test_unlisted_source_variants_are_ignored(tmp_path):
+    module = _load_run_stage4()
+    found = [tmp_path / "stage3/child/n500" / v / "seed0" for v in ("scsa", "smote", "tvae")]
+    kept, unexpected = module._filter_sources(found, ["scsa", "scsa_no_loo"])
+    assert [p.parent.name for p in kept] == ["scsa"]
+    assert [p.parent.name for p in unexpected] == ["smote", "tvae"]
+
+
+def test_two_tasks_writing_one_output_dir_are_detected(tmp_path):
+    module = _load_run_stage4()
+    source = tmp_path / "stage3/child/n500/smote/seed0"
+    tasks = [
+        ("child", 500, 0, "smote", "stage3", source),
+        ("child", 500, 0, "smote", "stage4", None),
+        ("child", 500, 0, "tvae", "stage4", None),
+    ]
+    conflicts = module._output_conflicts(tasks, tmp_path, "stage4")
+    assert len(conflicts) == 1
+    out, sources = conflicts[0]
+    assert out == tmp_path / "stage4/child/n500/smote/seed0" and len(sources) == 2
+    assert not out.exists()  # detection must not create directories
+    assert module._output_conflicts(tasks[1:], tmp_path, "stage4") == []
+
+
+def test_configs_do_not_produce_stage4_baselines_elsewhere():
+    stage4 = load_config(ROOT / "configs/stage4.yaml")
+    baselines = set(stage4["baseline_variants"])
+    for source in stage4["sources"]:
+        variants = set(load_config(ROOT / f"configs/{source}.yaml")["grid"]["variants"])
+        assert not variants & baselines, f"{source}.yaml also produces {variants & baselines}"

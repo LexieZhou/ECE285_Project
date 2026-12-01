@@ -27,7 +27,17 @@ METRIC_PATHS = {
     "domias_random_tpr_per_seed": "domias_random.tpr_at_fpr",
     "domias_outlier_auc_per_seed": "domias_outlier.auc",
     "domias_outlier_tpr_per_seed": "domias_outlier.tpr_at_fpr",
+    # Targets identical to another training row cannot be separated by any attack.
+    "domias_random_dup_rate_member": "domias_random.dup_rate_member",
+    "domias_random_dup_rate_nonmember": "domias_random.dup_rate_nonmember",
+    "domias_outlier_dup_rate_member": "domias_outlier.dup_rate_member",
+    "domias_outlier_dup_rate_nonmember": "domias_outlier.dup_rate_nonmember",
+    "domias_random_unique_auc_per_seed": "domias_random_unique.auc",
+    "domias_outlier_unique_auc_per_seed": "domias_outlier_unique.auc",
 }
+# Pooled modes. `<mode>_unique` keeps only targets with no other identical training row
+# (same rule for members and non-members); only its AUC is reported.
+POOLED_MODES = ("random", "outlier", "random_unique", "outlier_unique")
 
 
 def _nested(data: dict, dotted: str):
@@ -114,11 +124,17 @@ def main() -> None:
             score_json = json.loads(score_path.read_text(encoding="utf-8"))
             for mode in ("random", "outlier"):
                 payload = score_json.get(mode)
-                if payload:
-                    score_data.setdefault((*key, mode), {})[seed_tag] = (
-                        np.asarray(payload["scores"], dtype=float),
-                        np.asarray(payload["is_member"], dtype=bool),
-                    )
+                if not payload:
+                    continue
+                scores = np.asarray(payload["scores"], dtype=float)
+                labels = np.asarray(payload["is_member"], dtype=bool)
+                score_data.setdefault((*key, mode), {})[seed_tag] = (scores, labels)
+                if "loo_duplicates" in payload:
+                    keep = np.asarray(payload["loo_duplicates"]) == 0
+                    if labels[keep].any() and (~labels[keep]).any():
+                        score_data.setdefault((*key, f"{mode}_unique"), {})[seed_tag] = (
+                            scores[keep], labels[keep],
+                        )
 
     if not rows:
         raise SystemExit(f"No Stage 4 metrics found under {root}")
@@ -134,7 +150,7 @@ def main() -> None:
             result[metric] = mean
             result[f"{metric}_ci95_low"] = low
             result[f"{metric}_ci95_high"] = high
-        for mode in ("random", "outlier"):
+        for mode in POOLED_MODES:
             per_seed = score_data.get((dataset, n, variant, mode), {})
             ordered = [per_seed[s] for s in sorted(per_seed)]
             stable_key = int.from_bytes(
@@ -148,6 +164,8 @@ def main() -> None:
                 ), args.bootstrap,
             )
             for name, value in pooled.items():
+                if mode.endswith("_unique") and "tpr" in name:
+                    continue
                 result[f"domias_{mode}_{name}"] = value
         output.append(result)
 

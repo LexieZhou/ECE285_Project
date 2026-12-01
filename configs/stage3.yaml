@@ -1,11 +1,12 @@
-# Stage 3 (RQ4): SCSA, its ablations, and the non-likelihood baselines.
+# Stage 3 (RQ4): SCSA and its ablations. The non-likelihood baselines (smote, tvae) are
+# fit only by scripts/run_stage4.py; listing them here would give Stage 4 two runs
+# with the same output dir.
 base: default.yaml
 stage: stage3
 
 grid:
   seeds: [0, 1, 2, 3, 4]
-  variants: [scsa, scsa_const_gate, scsa_two_comp, scsa_hard_backoff, scsa_no_loo,
-             smote, tvae]
+  variants: [scsa, scsa_const_gate, scsa_two_comp, scsa_hard_backoff, scsa_no_loo]
   datasets:
     adult: {n: [500, 1000, 5000, full]}
     child: {n: [500, 1000, 5000]}

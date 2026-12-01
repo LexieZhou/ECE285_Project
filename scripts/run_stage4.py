@@ -5,8 +5,10 @@ Examples:
     python scripts/run_stage4.py --config configs/stage4.yaml --datasets adult --n 500 --seeds 0 --dry-run
     python scripts/run_stage4.py --config configs/stage4.yaml --datasets adult --n 500 --seeds 0
 
-Each completed evaluation is saved under results/stage4/.../metrics.json. Results are
-written per model run so rerunning after interruption skips completed evaluations.
+Each completed evaluation is saved under results/<stage>/.../metrics.json together with
+its resolved config.yaml. A run is skipped only if its metrics.json already holds every
+metric of the current evaluation mode. Privacy-only results are redone by a full run,
+not skipped. The mode is `eval.privacy_only` in the config (`--privacy-only` forces it).
 """
 
 from __future__ import annotations
@@ -24,8 +26,22 @@ from tabstruct.baselines.smote import SMOTEGenerator
 from tabstruct.baselines.tvae import TVAEGenerator
 from tabstruct.data.splits import make_splits
 from tabstruct.eval.fidelity import tstr, tvd_marginals
-from tabstruct.eval.privacy import domias_scores, membership_metrics, select_membership_targets
-from tabstruct.utils import load_config, run_dir, save_json
+from tabstruct.eval.privacy import (
+    domias_scores,
+    duplicate_rates,
+    loo_duplicate_counts,
+    membership_metrics,
+    select_membership_targets,
+    unique_subset_auc,
+)
+from tabstruct.utils import load_config, run_dir, save_json, save_yaml
+
+PRIVACY_KEYS = ("domias_random", "domias_outlier", "domias_random_unique", "domias_outlier_unique")
+FIDELITY_KEYS = ("tvd_test", "tstr", "tstr_real_train_reference", "tstr_target")
+REQUIRED_KEYS = {
+    "privacy_only": PRIVACY_KEYS,
+    "full": PRIVACY_KEYS + FIDELITY_KEYS,
+}
 
 
 def _source_runs(results: Path, stage: str, dataset: str, n_tag: str, seed: int):
@@ -36,6 +52,60 @@ def _source_runs(results: Path, stage: str, dataset: str, n_tag: str, seed: int)
         p for p in sorted(parent.glob(f"*/seed{seed}"))
         if (p / "samples.csv").exists() and (p / "metrics.json").exists()
     ]
+
+
+def _filter_sources(found: list[Path], expected: list[str]) -> tuple[list[Path], list[Path]]:
+    """Split source run dirs into (configured, unexpected) by variant name.
+
+    Only variants listed in `expected_sources` are evaluated. Otherwise a stray or
+    future source dir (e.g. a Stage 3 `smote`) would be evaluated as well, under the
+    same output path as a Stage 4 baseline.
+    """
+    allowed = set(expected)
+    kept = [path for path in found if path.parent.name in allowed]
+    unexpected = [path for path in found if path.parent.name not in allowed]
+    return kept, unexpected
+
+
+def _output_conflicts(tasks: list[tuple], results: Path, stage: str) -> list[tuple[Path, list[str]]]:
+    """Output dirs that more than one task would write; each with the conflicting sources."""
+    owners: dict[Path, list[str]] = {}
+    for dataset, n, seed, variant, source_stage, source in tasks:
+        out = run_dir(results, stage, dataset, None if n == "full" else int(n), variant, seed,
+                      create=False)
+        owners.setdefault(out, []).append(str(source) if source is not None else f"{source_stage} baseline fit")
+    return [(out, srcs) for out, srcs in owners.items() if len(srcs) > 1]
+
+
+def _resolve_privacy_only(cfg: dict[str, Any], flag: bool) -> bool:
+    """Evaluation mode: the config's `eval.privacy_only`, forced on by `--privacy-only`."""
+    privacy_only = bool(flag) or bool(cfg.get("eval", {}).get("privacy_only", False))
+    if not privacy_only and "tstr_targets" not in cfg.get("eval", {}):
+        raise SystemExit(
+            "This config has no eval.tstr_targets, so TSTR cannot be computed. "
+            "Set eval.privacy_only: true in the config or pass --privacy-only."
+        )
+    return privacy_only
+
+
+def _eval_mode(privacy_only: bool) -> str:
+    return "privacy_only" if privacy_only else "full"
+
+
+def _load_metrics(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+
+
+def _missing_keys(saved: dict[str, Any] | None, mode: str) -> list[str]:
+    """Metrics of `mode` absent from a saved metrics.json (all of them if there is none)."""
+    if saved is None:
+        return list(REQUIRED_KEYS[mode])
+    return [key for key in REQUIRED_KEYS[mode] if key not in saved]
 
 
 def _write_csv_atomic(df: pd.DataFrame, path: Path) -> None:
@@ -136,25 +206,34 @@ def _evaluate(
         equivalent_sample_size=float(domias_cfg.get("equivalent_sample_size", 1.0)),
     )
     count = len(labels) // 2
+    fpr = float(cfg["eval"].get("fpr", 0.01))
     scores = all_scores[: len(targets["random"])]
-    result["domias_random"] = {
-        **membership_metrics(scores, labels, fpr=float(cfg["eval"].get("fpr", 0.01))),
-        "n_members": count,
-        "n_nonmembers": count,
-        "score_direction": "higher means more likely to be a member",
-    }
     outlier_scores = all_scores[len(targets["random"]):]
-    result["domias_outlier"] = {
-        **membership_metrics(outlier_scores, labels, fpr=float(cfg["eval"].get("fpr", 0.01))),
-        "n_members": count,
-        "n_nonmembers": count,
-        "selection": f"top {count} by k-nearest-neighbor vulnerability (k={cfg['eval'].get('vulnerability_k', 5)})",
-        "score_direction": "higher means more likely to be a member",
+    selection = {
+        "random": "uniform random",
+        "outlier": f"top {count} by k-nearest-neighbor vulnerability "
+                   f"(k={cfg['eval'].get('vulnerability_k', 5)})",
     }
-    result["_domias_score_arrays"] = {
-        mode: {"scores": mode_scores.tolist(), "is_member": labels.tolist()}
-        for mode, mode_scores in (("random", scores), ("outlier", outlier_scores))
-    }
+    score_arrays = {}
+    for mode, mode_scores in (("random", scores), ("outlier", outlier_scores)):
+        # Main metric uses every target. Exact duplicates of training rows are reported
+        # separately because no attack can separate them (see PLAN.md Stage 4).
+        loo_dup = loo_duplicate_counts(splits.train, targets[mode], labels)
+        result[f"domias_{mode}"] = {
+            **membership_metrics(mode_scores, labels, fpr=fpr),
+            "n_members": count,
+            "n_nonmembers": count,
+            **duplicate_rates(loo_dup, labels),
+            "selection": selection[mode],
+            "score_direction": "higher means more likely to be a member",
+        }
+        result[f"domias_{mode}_unique"] = unique_subset_auc(mode_scores, labels, loo_dup)
+        score_arrays[mode] = {
+            "scores": mode_scores.tolist(),
+            "is_member": labels.tolist(),
+            "loo_duplicates": loo_dup.tolist(),
+        }
+    result["_domias_score_arrays"] = score_arrays
     return result
 
 
@@ -168,14 +247,19 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--privacy-only", action="store_true",
-                        help="skip TVD/TSTR and compute only DOMIAS for saved generators")
+                        help="skip TVD/TSTR and compute only DOMIAS "
+                             "(default: the config's eval.privacy_only)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
+    privacy_only = _resolve_privacy_only(cfg, args.privacy_only)
+    mode = _eval_mode(privacy_only)
+    output_stage = cfg.get("stage", "stage4")
     results = Path(cfg["paths"]["results_dir"])
     seeds = args.seeds if args.seeds is not None else cfg["grid"]["seeds"]
     tasks = []
     missing_sources = []
+    unexpected_sources = []
     for dataset, spec in cfg["grid"]["datasets"].items():
         if args.datasets and dataset not in args.datasets:
             continue
@@ -185,10 +269,13 @@ def main() -> None:
                 continue
             for seed in seeds:
                 for stage in cfg.get("sources", ["stage1", "stage3"]):
-                    found = _source_runs(results, stage, dataset, n_tag, seed)
                     expected = list(cfg.get("expected_sources", {}).get(stage, []))
                     if stage == "stage1" and dataset != "adult":
                         expected += cfg.get("expected_sources", {}).get("stage1_bnlearn_extra", [])
+                    found, unexpected = _filter_sources(
+                        _source_runs(results, stage, dataset, n_tag, seed), expected
+                    )
+                    unexpected_sources.extend(unexpected)
                     if args.variants:
                         expected = [name for name in expected if name in args.variants]
                     found_names = {path.parent.name for path in found}
@@ -207,8 +294,23 @@ def main() -> None:
                         continue
                     tasks.append((dataset, n, seed, variant, "stage4", None))
 
+    if unexpected_sources:
+        print(f"WARNING: ignoring {len(unexpected_sources)} source runs whose variant is not "
+              "listed in expected_sources:")
+        for path in unexpected_sources[:30]:
+            print(f"  {path}")
+        if len(unexpected_sources) > 30:
+            print(f"  ... and {len(unexpected_sources) - 30} more")
+
+    conflicts = _output_conflicts(tasks, results, output_stage)
+    if conflicts:
+        print(f"Refusing to start: {len(conflicts)} output dirs would be written by more than one task.")
+        for out, sources in conflicts[:30]:
+            print(f"  {out}: " + "; ".join(sources))
+        raise SystemExit(2)
+
     if args.dry_run:
-        print(f"{len(tasks)} evaluation/fitting tasks selected")
+        print(f"{len(tasks)} evaluation/fitting tasks selected (mode: {mode})")
         if missing_sources:
             print(f"WARNING: {len(missing_sources)} expected source runs are missing:")
             for missing in missing_sources[:30]:
@@ -216,7 +318,14 @@ def main() -> None:
             if len(missing_sources) > 30:
                 print(f"  ... and {len(missing_sources) - 30} more")
         for dataset, n, seed, variant, source_stage, source in tasks:
-            print(f"{dataset} n={n} {variant} seed={seed} source={source_stage}"
+            out = run_dir(results, output_stage, dataset, None if n == "full" else int(n),
+                          variant, seed, create=False)
+            missing = _missing_keys(_load_metrics(out / "metrics.json"), mode)
+            status = ("todo" if len(missing) == len(REQUIRED_KEYS[mode])
+                      else "redo" if missing else "done")
+            if args.overwrite:
+                status = "todo"
+            print(f"[{status}] {dataset} n={n} {variant} seed={seed} source={source_stage}"
                   + (f" ({source})" if source is not None else " (fit baseline)"))
         return
 
@@ -227,7 +336,7 @@ def main() -> None:
         raise SystemExit(2)
 
     # Fail before any baseline fitting if a configured task target is not a real column.
-    if not args.privacy_only:
+    if not privacy_only:
         for dataset, spec in cfg["grid"]["datasets"].items():
             if args.datasets and dataset not in args.datasets:
                 continue
@@ -249,12 +358,15 @@ def main() -> None:
     cached_key = None
     cached_splits = None
     for dataset, n, seed, variant, source_stage, source in tasks:
-        output_stage = cfg.get("stage", "stage4")
         out = run_dir(results, output_stage, dataset, None if n == "full" else int(n), variant, seed)
         metric_path = out / "metrics.json"
-        if metric_path.exists() and not args.overwrite:
-            print(f"[skip] {out}: metrics.json exists", flush=True)
+        previous = None if args.overwrite else _load_metrics(metric_path)
+        missing = _missing_keys(previous, mode)
+        if not missing:
+            print(f"[skip] {out}: {mode} metrics complete", flush=True)
             continue
+        if previous is not None:
+            print(f"[redo] {out}: metrics.json lacks {', '.join(missing)}", flush=True)
         try:
             task_cfg = cfg
             if source is not None:
@@ -299,8 +411,16 @@ def main() -> None:
                         "source_nll_test": saved.get("nll_test"),
                         "source_stage": source_stage,
                     }
-            evaluated = _evaluate(sample, splits, task_cfg, seed, privacy_only=args.privacy_only)
+            evaluated = _evaluate(sample, splits, task_cfg, seed, privacy_only=privacy_only)
             score_arrays = evaluated.pop("_domias_score_arrays")
+            run_mode = mode
+            if privacy_only and previous is not None and all(k in previous for k in FIDELITY_KEYS):
+                # Recomputing DOMIAS must not discard fidelity metrics a full run already
+                # computed on this same sample (without --overwrite, samples are reused).
+                evaluated.update({k: previous[k] for k in FIDELITY_KEYS if k in previous})
+                run_mode = "full"
+            save_yaml({**task_cfg, "eval": {**task_cfg["eval"], "privacy_only": privacy_only}},
+                      out / "config.yaml")
             save_json(score_arrays, out / "domias_scores.json")
             save_json({
                 "stage": output_stage,
@@ -308,6 +428,7 @@ def main() -> None:
                 "n": "full" if n == "full" else int(n),
                 "variant": variant,
                 "seed": seed,
+                "eval_mode": run_mode,
                 **source_metrics,
                 **evaluated,
             }, metric_path)

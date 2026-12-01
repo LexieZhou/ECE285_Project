@@ -105,6 +105,76 @@ def select_membership_targets(
     return targets, labels
 
 
+UNIQUE_SUBSET_RULE = (
+    "targets with no other identical training row (leave-one-out count 0); "
+    "the same rule is applied to members and non-members"
+)
+
+
+def loo_duplicate_counts(
+    train: pd.DataFrame,
+    targets: pd.DataFrame,
+    is_member: np.ndarray,
+) -> np.ndarray:
+    """Number of *other* training rows exactly equal to each target row.
+
+    For a non-member this is the number of identical rows in `train`; for a member the
+    row itself is subtracted (leave-one-out). A target with a positive count has the same
+    values as some training row other than itself, so no attack that sees only the row's
+    values can tell whether that target is a member.
+    """
+    if list(train.columns) != list(targets.columns):
+        raise ValueError("train and targets must have identical columns in the same order")
+    labels = np.asarray(is_member, dtype=bool)
+    if labels.shape != (len(targets),):
+        raise ValueError("is_member must have one entry per target row")
+    counts = train.value_counts(sort=False, dropna=False)
+    matches = counts.reindex(pd.MultiIndex.from_frame(targets), fill_value=0).to_numpy()
+    matches = matches.astype(np.int64) - labels.astype(np.int64)
+    if (matches < 0).any():
+        raise ValueError("a target marked as a member does not occur in train")
+    return matches
+
+
+def duplicate_rates(loo_duplicates: np.ndarray, is_member: np.ndarray) -> dict[str, float]:
+    """Fraction of members / non-members that have another identical training row."""
+    dup = np.asarray(loo_duplicates) > 0
+    labels = np.asarray(is_member, dtype=bool)
+    return {
+        "dup_rate_member": float(dup[labels].mean()),
+        "dup_rate_nonmember": float(dup[~labels].mean()),
+    }
+
+
+def unique_subset_auc(
+    scores: np.ndarray,
+    is_member: np.ndarray,
+    loo_duplicates: np.ndarray,
+) -> dict[str, float | int | str | None]:
+    """Membership AUC on targets whose row is unique in train (see UNIQUE_SUBSET_RULE).
+
+    The rule is symmetric. Dropping only duplicated non-members would leave non-members
+    rarer than members, and then row frequency alone (independent of the generator)
+    would separate the two groups. (A member is checked against n-1 other rows and a
+    non-member against n rows; the resulting shift is O(p(x)) and negligible for the
+    rare rows that pass the filter.) Only AUC is reported: after filtering, a 1% FPR
+    threshold corresponds to less than one non-member per seed.
+    """
+    scores = np.asarray(scores, dtype=float)
+    labels = np.asarray(is_member, dtype=bool)
+    keep = np.asarray(loo_duplicates) == 0
+    if not (scores.shape == labels.shape == keep.shape):
+        raise ValueError("scores, is_member and loo_duplicates must have equal shapes")
+    kept_labels = labels[keep]
+    n_members, n_nonmembers = int(kept_labels.sum()), int((~kept_labels).sum())
+    auc = (
+        float(roc_auc_score(kept_labels, scores[keep]))
+        if n_members and n_nonmembers else None
+    )
+    return {"auc": auc, "n_members": n_members, "n_nonmembers": n_nonmembers,
+            "rule": UNIQUE_SUBSET_RULE}
+
+
 def domias_scores(
     targets: pd.DataFrame,
     synth: pd.DataFrame,

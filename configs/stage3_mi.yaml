@@ -16,6 +16,8 @@ expected_sources:
 baseline_variants: []
 
 eval:
+  # DOMIAS only; there are no tstr_targets, so TVD/TSTR are not computed.
+  privacy_only: true
   n_mi_targets: 100
   fpr: 0.01
   vulnerability_k: 5

@@ -474,28 +474,61 @@ unique-target AUCs are very close to the all-target AUCs, so duplicate rows do n
 the observed ranking signal. Random-target AUC is near chance, while high-vulnerability
 AUC is only modestly higher (about 0.56); TPR at 1% FPR remains around 1–1.6%. Differences
 between ablations are small and do not establish that any one variant is safer. Stage 3
-is complete; Stage 4 has not been started.
-## Phase 4 — Full experiments and baselines (Nov 24 – Dec 5)
+is complete; the Stage 4 grid is complete (see Phase 4); final reporting remains.
+## Phase 4 — Full experiments and baselines (completed 2026-12-01)
 
-**Recommended run order:** install the optional baseline dependencies, run a dry-run and
-then pilot one dataset/size to verify saved outputs. Reuse completed Stage 1/3 samples and
-synthetic samples where available; do not rerun completed likelihood-model grids just to
-compute fidelity/privacy metrics. After the pilot, run the final comparison grid for the
-planned datasets, sizes, and five seeds. `configs/stage4.yaml` and an evaluation
-orchestration script are now prepared. The proposed final table uses n=500 and n=5000 for
-all four datasets and five seeds. This means about 660 evaluations of saved Stage 1/3
-samples, plus 80 new baseline fits (SMOTE and TVAE × four datasets × two sizes × five
-seeds). TabSyn is excluded from this pass. Run the Adult n=500 seed-0 pilot first; only
-launch the full grid after checking its outputs and confirming the BN target columns below.
+The complete Stage 4 grid ran on the DataHub medium GPU. The 220 missing Stage 1
+source runs at n=500 were backfilled first; the existing n=5000 sources were reused.
+Stage 4 then evaluated the saved Stage 1/3 samples and fit the SMOTE and TVAE baselines
+for four datasets, n=500 and 5,000, and five seeds. All 740 tasks completed. The first
+pass completed 700 tasks; after installing the declared `baselines` extra, the 40 TVAE
+tasks completed on rerun while the other 700 reused their saved metrics. There are zero
+Stage 4 error files. Per-run outputs are under `results/stage4/` (git-ignored).
+
+The table below is a descriptive macro-average over datasets and seeds. Each learned
+method and baseline averages 20 run records (four datasets × five seeds); the random-DAG
+row averages its five DAG variants as well (100 records). TSTR targets are the fixed
+schema targets listed under *TSTR targets* below. DOMIAS AUC is averaged over per-seed
+AUCs; 0.5 is chance and higher values indicate more membership signal. These macro means
+are for orientation, not a substitute for the per-dataset results or confidence intervals.
+
+| n | Method | Mean TVD (lower is better) | TSTR accuracy (higher is better) | TSTR AUC (higher is better) | Random DOMIAS AUC (0.5 = chance) | High-vulnerability DOMIAS AUC (0.5 = chance) |
+|---:|---|---:|---:|---:|---:|---:|
+| 500 | SCSA | 0.0675 | 0.7843 | 0.8844 | 0.5597 | 0.5825 |
+| 500 | Full-prefix | 0.0696 | 0.7852 | 0.8851 | 0.5594 | 0.5888 |
+| 500 | Learned BN parents | 0.0698 | 0.7654 | 0.8780 | 0.5617 | 0.5885 |
+| 500 | Random DAG (mean of five) | 0.0905 | 0.5490 | 0.6244 | 0.5131 | 0.5379 |
+| 500 | SMOTE | 0.0703 | 0.7708 | 0.8770 | 0.5695 | 0.5837 |
+| 500 | TVAE | 0.1078 | 0.7607 | 0.8698 | 0.5455 | 0.5690 |
+| 5,000 | SCSA | 0.0306 | 0.8247 | 0.9187 | 0.5062 | 0.5427 |
+| 5,000 | Full-prefix | 0.0285 | 0.8243 | 0.9183 | 0.5046 | 0.5572 |
+| 5,000 | Learned BN parents | 0.0316 | 0.8122 | 0.9051 | 0.5039 | 0.5627 |
+| 5,000 | Random DAG (mean of five) | 0.0586 | 0.6249 | 0.6989 | 0.5086 | 0.5324 |
+| 5,000 | SMOTE | 0.0323 | 0.8187 | 0.9150 | 0.4996 | 0.5514 |
+| 5,000 | TVAE | 0.0816 | 0.7830 | 0.8966 | 0.4952 | 0.5245 |
+
+**Reading the results.** Larger training sets improved fidelity and TSTR utility across
+these methods. SCSA, full-prefix, and learned BN were close on utility; random DAGs had
+much weaker TSTR performance. SMOTE was competitive with the learned-structure models on
+these macro averages, while TVAE had higher TVD and lower TSTR scores. Random-target
+DOMIAS AUC moved from about 0.56 at n=500 to about 0.50 at n=5,000. High-vulnerability
+AUC remained above chance (about 0.52–0.59), so the random-target result alone does not
+show that membership risk is absent. Dataset-level variation and bootstrap intervals
+should guide final claims.
+
+**Reproducibility note.** The 700 non-TVAE tasks were evaluated before installing
+SDV, with pandas 3.1.1. The missing 40 TVAE tasks required SDV 1.39.0, which resolved
+pandas to 2.3.3. The tables above combine both passes. They used the same saved splits,
+integer-coded tables, and evaluation code, but a pandas-version difference remains. For
+strict environment uniformity, rerun the full Stage 4 grid under the SDV-compatible
+pandas 2.3.3 environment before final publication. This consistency rerun has not been
+started.
 
 The TSTR targets are Adult `income`, CHILD `Disease`, INSURANCE `AntiTheft`, and ALARM
-`TPR` (confirmed 2026-11-30; see *TSTR targets* under the protocol fixes below). TVD compares synthetic data with the held-out test table. DOMIAS fits
-the same smoothed, learned-BN density estimator separately on synthetic and fixed reference
-data, then scores random and top-vulnerability member/nonmember targets. The reference
-and test splits are not used to fit the generator. The 1%-FPR statistic is noisy with 100
-nonmembers per seed, so pool scores across seeds and report cluster-bootstrap intervals.
-The evaluation and summary entry points are `scripts/run_stage4.py` and
-`scripts/summarize_stage4.py`.
+`TPR`. TVD compares synthetic data with the held-out test table. DOMIAS uses the same
+smoothed learned-BN density estimator for synthetic and fixed reference data, with
+random and top-vulnerability member/non-member targets. The reference and test splits
+are not used to fit the generator.
 
 **Protocol fixes (2026-11-30), made before any Stage 4 grid run:**
 - *Outlier MI targets.* Members were the top 100 of n training rows by vulnerability,
@@ -567,32 +600,26 @@ The evaluation and summary entry points are `scripts/run_stage4.py` and
   one-vs-rest AUC gives these classes little weight. Report TSTR accuracy next to its
   majority-class baseline.
 
-- [ ] Non-likelihood baselines on the same discretized tables:
-  - [ ] SMOTE-style generator (interpolate a row with one of its k-NN; for
-        categoricals pick either parent's value). ~30 lines, no label needed.
-  - [ ] TVAE (`sdv` `TVAESynthesizer`), default hyperparameters except the n-scaled
-        batch size (see protocol fixes above).
-  - [ ] TabSyn — only if time permits.
-- [ ] Metrics for **every** model (synthetic set size = n):
-  - TVD: average over 1-way and 2-way marginals.
-  - TSTR: train a gradient-boosted classifier on synthetic, test on real test set
-    (Adult target = `income`; for bnlearn pick one fixed node per network and record it).
-  - DOMIAS TPR @ 1% FPR (random and outlier targets).
-  - Held-out NLL for likelihood models only.
-- [ ] Final grid = Stage 1 variants + SCSA + ablations + baselines, 5 seeds.
-- [ ] Compute estimate: models are tiny (≤ 37 columns); one run is ~1–3 min on CPU/MPS
-      for n ≤ 5k. ~600–900 runs total → parallelize with a simple job runner
-      (`joblib` or a shell loop); use a rented GPU only for the full-Adult runs if needed.
-- [ ] `scripts/make_figures.py` regenerates every figure/table from `results/summary.csv`.
+- [x] Non-likelihood baselines on the same discretized tables: SMOTE and TVAE ran for
+  all four datasets, n=500/5,000, and five seeds. TabSyn was optional and was not run.
+- [x] TVD, TSTR, and DOMIAS computed for the full Stage 4 grid; likelihood models also
+  retain held-out NLL from their source runs.
+- [x] Stage 4 comparison grid completed: 740/740 tasks, with five seeds per setting.
+- [x] Macro summary added above. Detailed per-dataset tables and pooled DOMIAS intervals
+  are being generated by `scripts/summarize_stage4.py` to
+  `reports/tables/stage4_summary.csv`.
 
 ## Phase 5 — Final report and presentation (Dec 1 – Dec 12)
 
-- [ ] Main table: NLL / TVD / TSTR / DOMIAS per model × dataset at n = 500 and 5k.
-- [ ] Figures: NLL vs n; NLL by support bucket; fidelity–privacy scatter
-      (NLL or TVD vs DOMIAS TPR); gate weights vs support.
+- [x] Record the Stage 4 macro results and completion status in this plan.
+- [ ] Build the final per-model × dataset tables for NLL, TVD, TSTR, and DOMIAS using
+  `reports/tables/stage4_summary.csv`; keep the Stage 4 environment-version caveat visible.
+- [ ] Generate final figures: NLL vs n; NLL by support bucket; fidelity–privacy scatter;
+  gate weights vs support.
 - [ ] Discuss limitations: discretization, single column order, DOMIAS noise at small n,
-      HDP substitution (if any).
-- [ ] Release: clean README, pinned environment, one command per figure.
+  and the Stage 4 pandas-version difference; decide whether the uniform-environment rerun
+  is needed before finalizing claims.
+- [ ] Finish slides/report, clean the README, and pin the environment/reproduction commands.
 
 ---
 

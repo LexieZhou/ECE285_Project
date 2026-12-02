@@ -11,6 +11,7 @@
 | 3. Stage 3: SCSA (RQ4) | Nov 10 – Nov 23 | Done (corrected grid Nov 30) |
 | 4. Full experiments + baselines | Nov 24 – Dec 1 | Done; single-environment rerun done Dec 2 |
 | 5. Final report + presentation | Dec 1 – Dec 12 | In progress |
+| P4. Structure stacking (method) | Dec 2 – Dec 5 | Pre-registered Dec 2; code in place, runs pending |
 
 **Storyline.** The structure learner is what matters. The BIC-learned BN loses to full
 prefix (RQ1 negative) because BIC is too sparse at small n, yet its edges are informative
@@ -38,6 +39,13 @@ back-off adds only a small further privacy gain at an NLL cost (P2-B).
   integer/float64 arithmetic). This changes Stage 4 targets, so only rerun if time allows.
 - [ ] (P3, optional) `scsa_const_gate_bnval`: constant-gate mixture with the `bn_val`
   graph as BN component; a middle point for Adult and INSURANCE n=5000 (40 runs).
+  Bar set 2026-12-02, before any P3 result: it has to beat `val_pick` (see P4), not only
+  full prefix.
+- [ ] P4 runs: `configs/stage5.yaml` (240 component runs), then `scripts/run_stack.py`.
+- [ ] P4 evaluation: paired NLL / loss MI for the stage 5 variants, Stage 4 metrics and
+  the structure-free attacks on the stacked samples; judge criteria C1–C4.
+- [ ] P4 phase 2 (only if C1–C3 hold): free column order, denser candidate graphs for
+  Adult, n = 200.
 - [ ] (Optional) Adult free-order control: unconstrained-order `bn_val` + `full_prefix`
   in its order, to separate order from structure (~80 runs).
 - [ ] Manuscript tables (NLL, TVD, TSTR, DOMIAS per model × dataset).
@@ -582,6 +590,101 @@ Reading:
 - **Use in the report:** one frontier figure (ΔNLL vs ΔKDE/DCR AUC: full prefix, neural
   `bn_val`, SCSA, SMOTE, TVAE, the back-off curve and the BDeu curve).
 
+### P4: structure stacking — pre-registered 2026-12-02
+
+Written before any stage 5 run. All results below are reported whatever they show.
+
+**Why.** P0: the SCSA gain comes from mixing BN and full-prefix conditionals. But the
+constant gate (BIC graph, shared backbone, gate trained on the training loss) loses to
+`bn_val` alone on bnlearn n=500 (12.61 / 13.89 / 11.24 vs 12.54 / 13.80 / 11.03). Two
+suspected causes: a gate trained on training rows favours the component that overfits,
+and a shared backbone removes the diversity between components. Neither is tested yet.
+
+**Post-hoc observation (Stage 1 runs, no new training).** Choosing between `bn_val` and
+`full_prefix` by total validation NLL picks the better test NLL in 37/40 settings. This
+rule was thought of after seeing the results; it is reported as the baseline `val_pick`.
+
+**Feasibility estimate — uses test rows, not a result.** With a random `n_val`-row slice
+of the *test* set as pseudo-validation and the other test rows for evaluation, per-column
+stacking of the saved `bn_val` and `full_prefix` runs gave, at n=500 (FP / `bn_val` /
+stack): Adult 13.36 / 13.68 / 13.21, CHILD 12.68 / 12.54 / 12.53, INSURANCE 13.94 / 13.80
+/ 13.66, ALARM 11.35 / 11.03 / 10.99; at n=5000 it was 0.01–0.04 below the better
+component. Loss-MI AUC was below full prefix in 8/8 settings. Per-column hard selection
+only matched the better component. *Disclosure:* the choice of soft stacking as the
+primary variant was informed by this test-set simulation, so the hard and pick variants
+are run and reported next to it. Nothing else was chosen from it.
+
+**Method.** Components are masked Transformers trained separately in the BIC BN's column
+order (invariant 3), so any per-column mixture of their conditionals is a valid
+autoregressive density: `p(x_j | x_<j) = Σ_r w_{j,r} p_r(x_j | x_{C_r(j)})`. The weights
+`w_j` (one simplex per column) maximize the validation likelihood of column j (EM; the
+problem is concave). Sampling draws each column from the mixed conditional. Code:
+`models/stack.py`, `stack_runs.py`, `scripts/run_stack.py`, `configs/stage5.yaml`.
+- Only train + val are used (invariant 4). The validation split also did early stopping
+  and hyperparameter selection for the components, so the weights are fit on slightly
+  optimistic component scores; a stack has d × (R − 1) free weights.
+- **Deviation from invariant 2 (capacity):** a stack of R components has R × the
+  parameters of one model. The matched control is `ens_full_prefix` (same parameter
+  count, same stacking procedure). `metrics.json` logs the summed `n_params`.
+
+**Variants** (all written to `results/stage5/`):
+
+| Variant | Components | Weights |
+|---|---|---|
+| `stack` (primary) | `bn_val`, `full_prefix` | per column, soft |
+| `stack4` | `marginal`, `bn`, `bn_val`, `full_prefix` | per column, soft |
+| `stack_hard` | `bn_val`, `full_prefix` | per column, the lower val NLL |
+| `val_pick` | `bn_val`, `full_prefix` | one component for the whole row |
+| `ens_full_prefix` (control) | `full_prefix`, `full_prefix_init1` | per column, soft |
+| `ens_bn_val` (control) | `bn_val`, `bn_val_init1` | per column, soft |
+
+`<variant>_init<k>` is the same split, graph and hyperparameters as `<variant>` with a
+different initialization and batch order (`torch.manual_seed(seed + 1000·k)`).
+
+**Runs.** Stage 5 retrains the components so that every run saves
+`val_per_column_nll.npy` and `model.pt`: 4 datasets × n ∈ {500, 5000} × 5 seeds ×
+{`marginal`, `bn`, `bn_val`, `full_prefix`, `full_prefix_init1`, `bn_val_init1`} = 240
+runs. Stacks are built afterwards without training. All P4 comparisons are within stage 5
+(its own `full_prefix` and `bn_val`), not against the Stage 1 numbers.
+
+**Commands** (in this order; the last three only read saved runs):
+
+```bash
+uv run python scripts/run_grid.py --config configs/stage5.yaml --jobs 8 --skip-existing
+uv run python scripts/run_stack.py --config configs/stage5.yaml --skip-existing
+uv run python scripts/aggregate.py && uv run python scripts/make_figures.py --stage stage5
+uv run python scripts/analyze_loss_mi.py --stages stage5 --n 500 5000 \
+    --out results/analysis/loss_mi_p4 --table reports/tables/loss_mi_p4.csv
+uv run python scripts/run_stage4.py --config configs/stage4_p4.yaml
+```
+
+`make_figures.py --stage stage5` writes `reports/tables/stage5_comparisons.csv` with the
+rows `P4-C1` … `P4-C3`; the loss-MI table has the `P4-C4` rows; Stage 4 metrics go to
+`results/stage4_p4/` (the Stage 1/3 outputs in `results/stage4/` are not touched).
+
+**Implementation check (2026-12-02, not a result).** The pipeline was run end to end on
+CHILD n=500, seeds 0–1, on CPU with shortened training (40 epochs, patience 8) in a
+scratch directory: 12 component runs, 12 stacks, the NLL and loss-MI tables and Stage 4
+all completed. These numbers are not used for any criterion.
+
+**Criteria** (paired per-seed differences, mean ± 95% t-CI, as in Stage 1):
+- **C1, beats full prefix:** `stack − full_prefix` test NLL < 0 with a CI excluding 0 on
+  each of the 4 datasets at n=500, and ≤ +0.02 on each at n=5000.
+- **C2, not worse than the structure alone:** `stack − bn_val` ≤ 0 (CI not above 0) on
+  each dataset at both n.
+- **C3, structure rather than ensembling:** `stack − ens_full_prefix` < 0 with a CI
+  excluding 0 on the three bnlearn datasets at n=500. If `stack ≈ ens_full_prefix`, the
+  gain is reported as an ensembling gain, and the method claim is dropped.
+- **C4, privacy:** loss-MI AUC of `stack` below `full_prefix` and not above
+  `ens_full_prefix` (pooled, paired, n=500); `domias_kde` and `dcr` on the stacked samples
+  are reported next to it. TVD and TSTR are expected to be unchanged.
+- The claim "the method beats the baselines" needs C1, C2 and C3. C1 + C2 without C3
+  supports only "stacking helps".
+
+**Phase 2 (only if C1–C3 hold).** Free column order for the structure (the counting
+proxy predicts a further −0.11 to −0.21 at n=500, see P1), denser candidate graphs for
+Adult as extra components, and n = 200.
+
 ---
 
 ## Key risks and mitigations
@@ -592,3 +695,4 @@ Reading:
 | Column-order confound | Shared BN order; matched full-prefix control for the true DAG |
 | "BN helps" = under-regularized full prefix | Per-variant hparam grid (dropout, weight decay) |
 | DOMIAS unstable at n=500 | Pool seeds, bootstrap CIs, add loss-based MI |
+| Stacking gain = generic ensembling | `ens_full_prefix` / `ens_bn_val` controls, criterion C3 |

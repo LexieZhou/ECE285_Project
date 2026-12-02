@@ -26,6 +26,17 @@ COMPARISONS = [
     ("bn_val - bn", "bn_val", "bn"),
     ("bn_val - true_dag", "bn_val", "true_dag"),
     ("neural vs counts: bn_val - bn_val_cpt", "bn_val", "bn_val_cpt"),
+    # P4: per-column stacking (stage 5 runs only; criteria C1-C3 in PLAN.md).
+    ("P4-C1: stack - full_prefix", "stack", "full_prefix"),
+    ("P4-C2: stack - bn_val", "stack", "bn_val"),
+    ("P4-C3: stack - ens_full_prefix", "stack", "ens_full_prefix"),
+    ("stack - ens_bn_val", "stack", "ens_bn_val"),
+    ("stack - val_pick", "stack", "val_pick"),
+    ("stack - stack_hard", "stack", "stack_hard"),
+    ("stack4 - stack", "stack4", "stack"),
+    ("ens_full_prefix - full_prefix", "ens_full_prefix", "full_prefix"),
+    ("ens_bn_val - bn_val", "ens_bn_val", "bn_val"),
+    ("val_pick - full_prefix", "val_pick", "full_prefix"),
 ]
 
 
@@ -92,7 +103,8 @@ def paired_comparisons(summary: pd.DataFrame, metric: str = "nll_test") -> pd.Da
 
 VARIANT_ORDER = ["marginal", "full_prefix", "bn", "random_dag", "true_dag",
                  "full_prefix_trueorder", "bn_cpt", "bn_hdp", "bn_bdeu", "bn_val",
-                 "bn_bdeu_cpt", "bn_val_cpt"]
+                 "bn_bdeu_cpt", "bn_val_cpt", "full_prefix_init1", "bn_val_init1", "val_pick",
+                 "stack_hard", "stack", "stack4", "ens_full_prefix", "ens_bn_val"]
 
 
 def _sort_key(col: pd.Series) -> pd.Series:

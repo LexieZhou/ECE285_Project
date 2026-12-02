@@ -1,0 +1,11 @@
+# Stage 4 metrics (TVD, TSTR, DOMIAS) for the stage 5 stacks and their components
+# (PLAN.md P4). Written to results/stage4_p4/, so the Stage 4 outputs of the Stage 1/3
+# runs are left untouched; SMOTE / TVAE are not refit here.
+base: stage4.yaml
+stage: stage4_p4
+
+sources: [stage5]
+expected_sources:
+  stage5: [full_prefix, bn_val, stack, stack4, stack_hard, val_pick,
+           ens_full_prefix, ens_bn_val]
+baseline_variants: []

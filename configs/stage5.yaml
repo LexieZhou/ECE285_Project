@@ -1,0 +1,26 @@
+# P4: structure stacking (PLAN.md "P4"). Components are retrained here so that every run
+# saves val_per_column_nll.npy and model.pt; `scripts/run_stack.py` then builds the stacks
+# below from the saved arrays without training. All in the BIC BN's column order.
+#   <variant>_init1   same split, graph and hyperparameters, another initialization
+base: default.yaml
+stage: stage5
+
+grid:
+  seeds: [0, 1, 2, 3, 4]
+  variants: [marginal, bn, bn_val, full_prefix, full_prefix_init1, bn_val_init1]
+  datasets:
+    adult: {n: [500, 5000]}
+    child: {n: [500, 5000]}
+    insurance: {n: [500, 5000]}
+    alarm: {n: [500, 5000]}
+
+# mode: soft = per-column weights maximizing validation likelihood (EM);
+#       hard = per column, the component with the lower validation NLL;
+#       pick = one component for all columns (lowest total validation NLL).
+stacks:
+  stack: {components: [bn_val, full_prefix], mode: soft}                  # primary
+  stack4: {components: [marginal, bn, bn_val, full_prefix], mode: soft}
+  stack_hard: {components: [bn_val, full_prefix], mode: hard}
+  val_pick: {components: [bn_val, full_prefix], mode: pick}
+  ens_full_prefix: {components: [full_prefix, full_prefix_init1], mode: soft}   # control
+  ens_bn_val: {components: [bn_val, bn_val_init1], mode: soft}                  # control

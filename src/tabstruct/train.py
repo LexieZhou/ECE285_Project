@@ -4,7 +4,8 @@
         --dataset adult --n 500 --variant bn --seed 0
 
 Writes config.yaml, graph.json, metrics.json, per_column_nll.npy (test),
-train_per_column_nll.npy and samples.csv to results/<stage>/<dataset>/n<n>/<variant>/seed<s>/.
+train_per_column_nll.npy, val_per_column_nll.npy and samples.csv to
+results/<stage>/<dataset>/n<n>/<variant>/seed<s>/; neural runs also write model.pt.
 """
 
 from __future__ import annotations
@@ -60,6 +61,17 @@ BN_GRAPH_VARIANTS = ("bn_cpt", "bn_hdp", "smote", "tvae")
 # SCSA variants whose BN component uses another structure (P3). Maps the run's variant
 # name to the SCSA model variant it trains; the graph comes from `build_graph`.
 SCSA_MODEL_VARIANT = {"scsa_const_gate_bnval": "scsa_const_gate"}
+# `<variant>_init<k>`: the same split, graph and hyperparameters as `<variant>`, with a
+# different initialization and batch order (ensemble controls, PLAN.md P4).
+INIT_VARIANT = re.compile(r"(.+)_init(\d+)")
+INIT_SEED_STRIDE = 1000
+
+
+def split_init(variant: str) -> tuple[str, int]:
+    """`full_prefix_init1` -> (`full_prefix`, 1); a plain variant -> (variant, 0)."""
+    if match := INIT_VARIANT.fullmatch(variant):
+        return match.group(1), int(match.group(2))
+    return variant, 0
 
 
 def parse_n(value: str) -> int | None:
@@ -152,26 +164,30 @@ def hparam_configs(cfg: dict[str, Any]) -> list[dict[str, float]]:
 
 
 def hparam_candidates(
-    cfg: dict[str, Any], seed: int, out: Path
+    cfg: dict[str, Any], seed: int, out: Path, base_variant: str | None = None
 ) -> tuple[list[dict[str, float]], str]:
     """Hyperparameters to train in this run, and where they come from.
 
     Without a grid: the defaults. At cfg.train.hparam_seed: every grid combination. Any
     other seed reuses the choice of the hparam_seed run of the same (stage, dataset, n,
-    variant), which must already exist.
+    variant), which must already exist. A `<variant>_init<k>` run passes `base_variant`
+    and reuses the choice of `<variant>`'s hparam_seed run at every seed, so it differs
+    from `<variant>` only in its initialization.
     """
     if not cfg["train"].get("hparam_grid"):
         return hparam_configs(cfg), "default"
     hparam_seed = cfg["train"]["hparam_seed"]
-    if seed == hparam_seed:
+    if seed == hparam_seed and base_variant is None:
         return hparam_configs(cfg), "search"
-    source = out.parent / f"seed{hparam_seed}" / "metrics.json"
+    source_dir = out.parent if base_variant is None else out.parent.parent / base_variant
+    source = source_dir / f"seed{hparam_seed}" / "metrics.json"
     if not source.exists():
         raise FileNotFoundError(f"{source} missing: run seed {hparam_seed} first, it selects hyperparameters")
     selected = json.loads(source.read_text())
     if selected.get("hparams_from") != "search":
         raise ValueError(f"{source} did not search the hyperparameter grid")
-    return [selected["hparams"]], f"seed{hparam_seed}"
+    label = f"seed{hparam_seed}"
+    return [selected["hparams"]], label if base_variant is None else f"{base_variant}/{label}"
 
 
 @torch.no_grad()
@@ -229,6 +245,7 @@ def train_model(
 
 
 def is_neural(variant: str) -> bool:
+    variant = split_init(variant)[0]
     return (
         variant in NEURAL_VARIANTS
         or variant.startswith("scsa")
@@ -242,10 +259,18 @@ def fit_neural(
     cfg: dict[str, Any],
     seed: int,
     candidates: list[dict[str, float]] | None,
+    out: Path | None = None,
+    init: int = 0,
 ) -> tuple[dict[str, np.ndarray], pd.DataFrame, dict[str, Any]]:
     """Masked Transformer: every combination in `candidates` (default:
-    `hparam_configs(cfg)`) is trained and the lowest validation NLL is kept."""
+    `hparam_configs(cfg)`) is trained and the lowest validation NLL is kept.
+
+    `init` > 0 changes only the torch seed (initialization, batch order, sampling). If
+    `out` is given, the selected model is saved to out/model.pt as a CPU state dict;
+    graph.json, config.yaml and the `hparams` in metrics.json are enough to rebuild it
+    (`stack_runs.load_component_model`)."""
     order = graph.order
+    torch_seed = seed + INIT_SEED_STRIDE * init
     cardinalities = [splits.cardinalities[c] for c in order]
     device = resolve_device(cfg["train"]["device"])
     x = {
@@ -256,7 +281,7 @@ def fit_neural(
 
     search, best = [], None
     for hparams in candidates or hparam_configs(cfg):
-        torch.manual_seed(seed)  # same init and batch order for every combination
+        torch.manual_seed(torch_seed)  # same init and batch order for every combination
         model, info = train_model(x["train"], x["val"], cardinalities, attn_mask, hparams, cfg)
         search.append({**hparams, **info})
         if best is None or info["nll_val"] < best[1]["nll_val"]:
@@ -265,10 +290,12 @@ def fit_neural(
 
     nll = {split: per_column_nll(model, xs, attn_mask) for split, xs in x.items()}
     samples = ancestral_sample(
-        model, attn_mask, len(splits.train), torch.Generator(device).manual_seed(seed)
+        model, attn_mask, len(splits.train), torch.Generator(device).manual_seed(torch_seed)
     ).cpu().numpy()
     samples_original = np.empty_like(samples)
     samples_original[:, order] = samples
+    if out is not None:
+        torch.save({k: v.detach().cpu() for k, v in model.state_dict().items()}, out / "model.pt")
     info = {
         "n_params": sum(p.numel() for p in model.parameters()),
         "device": device.type,
@@ -277,6 +304,9 @@ def fit_neural(
         "epochs": info["epochs"],
         "train_seconds": sum(s["train_seconds"] for s in search),
     }
+    if init:
+        info["init"] = init
+        info["torch_seed"] = torch_seed
     if len(search) > 1:
         info["hparam_search"] = search
     return nll, pd.DataFrame(samples_original, columns=splits.columns), info
@@ -622,13 +652,18 @@ def fit_and_evaluate(
     candidates: list[dict[str, float]] | None = None,
 ) -> dict[str, Any]:
     """Fit `variant` (model selection on splits.val only), sample, compute metrics and
-    write per_column_nll.npy (test), train_per_column_nll.npy and samples.csv to `out`.
-    Row r of train_per_column_nll.npy is row r of splits.train (loss-based MI, Stage 2). `candidates` are the neural
-    hyperparameters to try (see `fit_neural`)."""
+    write per_column_nll.npy (test), train_per_column_nll.npy, val_per_column_nll.npy and
+    samples.csv to `out` (neural variants also write model.pt). Row r of
+    train_per_column_nll.npy is row r of splits.train (loss-based MI, Stage 2), and row r
+    of val_per_column_nll.npy is row r of splits.val (stacking weights, PLAN.md P4).
+    `candidates` are the neural hyperparameters to try (see `fit_neural`)."""
+    base, init = split_init(variant)
+    if init and (base.startswith("scsa") or not is_neural(base)):
+        raise ValueError(f"{variant}: _init<k> is only defined for the masked-Transformer variants")
     if variant.startswith("scsa"):
         nll, samples, info = fit_scsa(variant, splits, graph, cfg, seed, candidates, out)
     elif is_neural(variant):
-        nll, samples, info = fit_neural(splits, graph, cfg, seed, candidates)
+        nll, samples, info = fit_neural(splits, graph, cfg, seed, candidates, out, init)
     elif variant in CPT_VARIANTS:
         nll, samples, info = fit_bn_cpt(splits, graph, cfg, seed)
     elif variant == "bn_hdp":
@@ -638,6 +673,7 @@ def fit_and_evaluate(
 
     np.save(out / "per_column_nll.npy", nll["test"])
     np.save(out / "train_per_column_nll.npy", nll["train"])
+    np.save(out / "val_per_column_nll.npy", nll["val"])
     samples.to_csv(out / "samples.csv", index=False)
     test = summarize_nll(nll["test"], [splits.columns[c] for c in graph.order])
     metrics: dict[str, Any] = {
@@ -672,11 +708,14 @@ def main(argv: list[str] | None = None) -> None:
 
     splits = make_splits(args.dataset, args.n, args.seed, cfg)
     structure_log: dict[str, Any] = {}
-    graph = build_graph(args.variant, splits, cfg, rng, structure_log)
+    base, init = split_init(args.variant)
+    graph = build_graph(base, splits, cfg, rng, structure_log)
     save_json(graph.to_dict(), out / "graph.json")
 
     if is_neural(args.variant):
-        candidates, hparams_from = hparam_candidates(cfg, args.seed, out)
+        candidates, hparams_from = hparam_candidates(
+            cfg, args.seed, out, base_variant=base if init else None
+        )
     else:  # classical baselines are cheap and search in every run
         candidates, hparams_from = None, "search"
     metrics = fit_and_evaluate(args.variant, splits, graph, cfg, out, args.seed, candidates)

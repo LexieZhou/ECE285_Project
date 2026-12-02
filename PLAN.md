@@ -703,10 +703,53 @@ and cuts the Adult gap from +0.68 to +0.15. P1 tests this with the neural model.
   13.64 / 10.90 / 13.51). If the neural grid confirms this, a free-order `bn_val` with a
   matched `full_prefix` in its order (like `true_dag` / `full_prefix_trueorder`) is the
   natural follow-up; not implemented yet.
-- [ ] Run the grid, Stage 4 and loss MI on DataHub; record results here.
+- [x] Run the Stage 1 grid (`configs/stage1_struct.yaml`) on DataHub; NLL recorded below.
+- [ ] Run Stage 4 and loss MI / paired DOMIAS for the new variants on DataHub; record here.
 - Key questions: does `bn_val` beat full prefix on NLL (RQ1 flips)? Does a denser,
   better BN keep BN's lower loss-MI AUC, or is there a structure-accuracy vs privacy
   tradeoff? If time allows (P3): constant-gate mixture with the `bn_val` graph.
+
+### P1 results: test NLL (recorded 2026-12-01)
+
+Source: `reports/tables/stage1_comparisons.csv` and `stage1_variants.csv` (4 datasets ×
+n ∈ {500, 5000} × 5 seeds). Paired differences in nats/row, mean ± 95% t-CI half-width
+over seeds, then the number of seeds where the first variant is better. With 5 seeds the
+smallest two-sided Wilcoxon p is 0.0625, so "5/5 and CI excludes 0" is the strongest
+evidence available; do not report p < 0.05.
+
+| `bn_val − full_prefix` | n=500 | n=5000 |
+|---|---|---|
+| CHILD | −0.137 ± 0.066 (5/5) | −0.035 ± 0.006 (5/5) |
+| ALARM | −0.319 ± 0.106 (5/5) | −0.009 ± 0.012 (4/5) |
+| INSURANCE | −0.133 ± 0.144 (4/5) | +0.053 ± 0.057 (0/5) |
+| Adult | +0.318 ± 0.080 (0/5) | +0.303 ± 0.038 (0/5) |
+
+For reference, the BIC `bn − full_prefix` was +0.07 / +0.14 / +0.37 / +0.70 at n=500
+(CHILD / ALARM / INSURANCE / Adult) and won nowhere.
+
+- **RQ1 depends on the structure learner.** With a BDeu or validation-selected graph,
+  BN conditioning beats full prefix on CHILD and ALARM at n=500 (and on CHILD at 5000);
+  INSURANCE n=500 points the same way but the CI includes 0. At n=5000 the gap closes
+  (ALARM a tie, INSURANCE slightly favours full prefix). Adult still loses, but the gap
+  halves (+0.70 → +0.32 at n=500, +0.59 → +0.30 at n=5000).
+- **The BIC graph was the problem.** `bn_val − bn` is negative in 8/8 settings (5/5 seeds
+  in 7, 4/5 in CHILD n=5000): −0.20 to −0.51 at n=500, −0.03 to −0.29 at n=5000.
+- **About half of the true-DAG gap is recovered.** `bn_val` still loses to `true_dag`
+  (0/5 everywhere: +0.16 to +0.39 at n=500, +0.02 to +0.17 at n=5000). The fraction of
+  the BIC `bn − true_dag` gap that `bn_val` closes is 55–64% on CHILD and ALARM at both n
+  and on INSURANCE at n=500, 41% on INSURANCE at n=5000.
+- **Validation selection adds little over BDeu.** `bn_bdeu` and `bn_val` agree within
+  0.02 nats/row except Adult n=5000 (12.94 vs 12.86). The gain comes from moving off
+  BIC; BDeu (fixed ess = 10, no validation set) is the simpler method to report.
+- **Neural ≈ counting on the same graph.** `bn_val − bn_val_cpt` is within ±0.06: neural
+  better on Adult (−0.05 / −0.06, 5/5), counting slightly better on the bnlearn sets at
+  n=5000 (+0.01 to +0.02, 0/5). The gain is from the structure, not the Transformer.
+- **Matches the counting-proxy prediction** above (BIC-order `bn_val` CHILD 12.58,
+  INSURANCE 13.79, ALARM 11.01, Adult 13.72; neural: 12.54, 13.80, 11.03, 13.68).
+- **Open:** Adult has no true DAG and all these variants use the BIC BN's column order,
+  so part of the remaining Adult gap may be order. The free-order `bn_val` + matched
+  `full_prefix` control remains the follow-up. The privacy half of P1 (does the denser
+  graph keep BN's lower loss-MI AUC?) waits on the Stage 4 / MI runs.
 
 ## Phase 5 — Final report and presentation (Dec 1 – Dec 12)
 

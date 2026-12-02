@@ -90,6 +90,9 @@ class TVAEGenerator:
         if n < 0:
             raise ValueError("n must be non-negative")
         self._seed_everything(seed)
+        # SDV ignores the global RNGs here: on the first sample() it seeds its model with a
+        # fixed constant (FIXED_RNG_SEED), so without this `seed` would have no effect.
+        self.synthesizer._set_random_state(seed)
         sampled = self.synthesizer.sample(num_rows=n)
         result = pd.DataFrame(index=sampled.index)
         for j, column in enumerate(self.columns):

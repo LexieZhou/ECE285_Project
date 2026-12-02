@@ -666,6 +666,25 @@ are not used to fit the generator.
 - [x] Generate `reports/tables/stage4_summary.csv` with per-dataset means and intervals.
 - [x] Compare SCSA and full-prefix per test cell by BN-parent support, with paired seed CIs
   and gate weights in `reports/tables/scsa_support_comparison.csv`.
+- [ ] **Paired MI analyses (implemented 2026-12-01, not yet run on the real grid).**
+  Stage 4 compared variants by overlapping per-variant intervals. But within a (dataset,
+  n, seed) every variant is attacked on the same rows, so paired per-seed differences
+  have much more power. Both analyses read saved outputs only (no retraining); code in
+  `eval/paired_mi.py`, tests in `tests/test_paired_mi.py`.
+  - `scripts/analyze_loss_mi.py`: white-box loss-based MI on the Stage 1 and Stage 3 runs.
+    Members are all training rows and non-members all test rows, scored by -row NLL.
+    Cells are subset {all, unique} × row bucket of min_j s_{j,1}, with members
+    leave-one-out as in Stage 2. SCSA runs without `scsa_eval_support: raw` are skipped.
+    Output: `reports/tables/loss_mi_paired.csv` (per-seed detail in `results/analysis/loss_mi/`).
+  - `scripts/analyze_domias_paired.py`: paired DOMIAS from saved `domias_scores.json`
+    (`--stage stage4`; `--stage stage3_mi` for the ablations at every n). It checks that
+    variants share their targets. Output: `reports/tables/domias_paired_<stage>.csv`.
+  - Both report, per comparison a - b (negative = a leaks less): the mean AUC difference,
+    a 95% t-CI over seeds (primary), the number of seeds where a is lower, a Wilcoxon p,
+    and a hierarchical bootstrap CI (resampling seeds, then rows). The bootstrap is
+    secondary because a cluster bootstrap over 5 seeds is optimistic. `dataset = ALL`
+    rows pool the seed-level differences over all (dataset, n). TPR@1%FPR is paired too;
+    it is left empty for cells with fewer than 100 non-members.
 - [ ] Format manuscript-ready per-model × dataset tables for NLL, TVD, TSTR, and DOMIAS;
   keep the Stage 4 environment-version caveat visible.
 - [ ] Generate final figures: NLL vs n; NLL by support bucket; fidelity–privacy scatter;

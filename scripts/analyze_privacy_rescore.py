@@ -14,6 +14,10 @@ Writes:
 
 Example:
     python scripts/analyze_privacy_rescore.py
+    python scripts/analyze_privacy_rescore.py --rescore results/privacy_rescore_p4 \
+        --metrics-stages stage5 --utility-stage stage4_p4 --no-loss \
+        --table reports/tables/p4_privacy_paired.csv \
+        --frontier reports/tables/p4_frontier.csv --out results/analysis/p4      # P4
 """
 
 from __future__ import annotations
@@ -53,13 +57,21 @@ def comparisons(variants: set[str]) -> list[tuple[str, str, str]]:
     return out
 
 
-def run_metrics(results: Path, dataset: str, n: str, variant: str, seed: int) -> dict | None:
-    for stage in ("stage_b", "stage1", "stage3", "stage4"):
+DEFAULT_METRICS_STAGES = ("stage_b", "stage1", "stage3", "stage4")
+
+
+def run_metrics(
+    results: Path, dataset: str, n: str, variant: str, seed: int,
+    stages: tuple[str, ...] = DEFAULT_METRICS_STAGES, utility_stage: str = "stage4",
+) -> dict | None:
+    """The run's metrics from the first of `stages` that has it; for a neural or counting
+    source run, merged with the TVD / TSTR metrics of its `utility_stage` evaluation."""
+    for stage in stages:
         path = results / stage / dataset / f"n{n}" / variant / f"seed{seed}" / "metrics.json"
         if path.exists():
             data = json.loads(path.read_text())
-            if stage == "stage1" or stage == "stage3":
-                s4 = results / "stage4" / dataset / f"n{n}" / variant / f"seed{seed}" / "metrics.json"
+            if stage != utility_stage and stage != "stage_b":
+                s4 = results / utility_stage / dataset / f"n{n}" / variant / f"seed{seed}" / "metrics.json"
                 if s4.exists():  # utility metrics of neural / counting sources live in Stage 4
                     data = {**json.loads(s4.read_text()), **{k: v for k, v in data.items()
                                                                if k.startswith("nll_")}}
@@ -77,6 +89,10 @@ def main() -> None:
     parser.add_argument("--table", default="reports/tables/p2_privacy_paired.csv")
     parser.add_argument("--frontier", default="reports/tables/p2_frontier.csv")
     parser.add_argument("--out", default="results/analysis/p2")
+    parser.add_argument("--metrics-stages", nargs="+", default=list(DEFAULT_METRICS_STAGES),
+                        help="stages searched in order for each variant's metrics (frontier)")
+    parser.add_argument("--utility-stage", default="stage4",
+                        help="stage holding the TVD / TSTR evaluation of saved samples")
     args = parser.parse_args()
     results, rescore = Path(args.results), Path(args.rescore)
     rng = np.random.default_rng(20261202)
@@ -137,7 +153,8 @@ def main() -> None:
                           values="auc", aggfunc="first").reset_index()
     rows = []
     for rec in auc.itertuples(index=False):
-        m = run_metrics(results, rec.dataset, rec.n, rec.variant, rec.seed) or {}
+        m = run_metrics(results, rec.dataset, rec.n, rec.variant, rec.seed,
+                        tuple(args.metrics_stages), args.utility_stage) or {}
         tstr = m.get("tstr") or {}
         rows.append({"nll_test": m.get("nll_test", m.get("source_nll_test")),
                      "nll_val": m.get("nll_val"),

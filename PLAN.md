@@ -722,11 +722,22 @@ uv run python scripts/aggregate.py && uv run python scripts/make_figures.py --st
 uv run python scripts/analyze_loss_mi.py --stages stage5 --n 500 5000 \
     --out results/analysis/loss_mi_p4 --table reports/tables/loss_mi_p4.csv
 uv run python scripts/run_stage4.py --config configs/stage4_p4.yaml
+uv run python scripts/rescore_privacy.py --sample-stage stage5 --check-stage stage4_p4 \
+    --out results/privacy_rescore_p4 --jobs 6 --variants full_prefix bn_val stack \
+    stack4 stack_hard val_pick ens_full_prefix ens_bn_val
+uv run python scripts/analyze_privacy_rescore.py --rescore results/privacy_rescore_p4 \
+    --metrics-stages stage5 --utility-stage stage4_p4 --no-loss \
+    --table reports/tables/p4_privacy_paired.csv \
+    --frontier reports/tables/p4_frontier.csv --out results/analysis/p4
 ```
 
 `make_figures.py --stage stage5` writes `reports/tables/stage5_comparisons.csv` with the
 rows `P4-C1` … `P4-C3`; the loss-MI table has the `P4-C4` rows; Stage 4 metrics go to
-`results/stage4_p4/` (the Stage 1/3 outputs in `results/stage4/` are not touched).
+`results/stage4_p4/` (the Stage 1/3 outputs in `results/stage4/` are not touched). The
+last two commands give C4's structure-free attacks (`domias_kde`, `dcr`, plus the
+`domias_bn` control) in `p4_privacy_paired.csv` and a per-variant summary in
+`p4_frontier.csv`. `--sample-stage stage5` reads samples from stage 5 only, so stacks are
+paired with the stage 5 `full_prefix`, never the Stage 1 one.
 
 **Implementation check (2026-12-02, not a result).** The pipeline was run end to end on
 CHILD n=500, seeds 0–1, on CPU with shortened training (40 epochs, patience 8) in a

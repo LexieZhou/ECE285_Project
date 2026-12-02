@@ -37,10 +37,9 @@ back-off adds only a small further privacy gain at an NLL cost (P2-B).
 - [ ] P2 frontier figure (ΔNLL vs structure-free MI AUC; see P2-B "Use in the report").
 - [ ] Make outlier-target selection platform-independent (vulnerability in exact
   integer/float64 arithmetic). This changes Stage 4 targets, so only rerun if time allows.
-- [ ] (P3, optional) `scsa_const_gate_bnval`: constant-gate mixture with the `bn_val`
-  graph as BN component; a middle point for Adult and INSURANCE n=5000 (40 runs).
-  Bar set 2026-12-02, before any P3 result: it has to beat `val_pick` (see P4), not only
-  full prefix.
+- [x] (P3) `scsa_const_gate_bnval`: constant-gate mixture with the `bn_val` graph as BN
+  component (40 runs + Stage 4 + structure-free attacks, 2026-12-02; results under P3).
+  It does not clear the bar set before its results (beat `val_pick`).
 - [ ] P4 runs: `configs/stage5.yaml` (240 component runs), then `scripts/run_stack.py`.
 - [ ] P4 evaluation: paired NLL / loss MI for the stage 5 variants, Stage 4 metrics and
   the structure-free attacks on the stacked samples; judge criteria C1–C4.
@@ -589,6 +588,73 @@ Reading:
   Adult n=5000.
 - **Use in the report:** one frontier figure (ΔNLL vs ΔKDE/DCR AUC: full prefix, neural
   `bn_val`, SCSA, SMOTE, TVAE, the back-off curve and the BDeu curve).
+
+### P3: constant-gate mixture on the `bn_val` graph (results 2026-12-02)
+
+`scsa_const_gate_bnval` is `scsa_const_gate` with the `bn_val` graph as its BN component
+(`configs/stage3_p3.yaml`; same backbone, gate and training as the constant gate). 40 runs
+(4 datasets × n ∈ {500, 5000} × 5 seeds), all completed on DataHub (CUDA, the environment
+of the 2026-12-02 rerun), plus Stage 4 and the P2-A attacks. Its graph equals the Stage 1
+`bn_val` graph in 39/40 runs; in Adult n=5000 seed 1 one parent differs (AIC hill climbing,
+same edge count and validation NLL to 4 decimals, so a tie broken differently).
+Bar fixed before the results: it has to beat `val_pick` (choose `bn_val` or `full_prefix`
+by total validation NLL), not only full prefix.
+
+**NLL** (P3 − b, test nats/row; mean ± 95% t-CI, seeds where P3 is lower):
+
+| | − full prefix | − `bn_val` | − `val_pick` | − constant gate (BIC) |
+|---|---|---|---|---|
+| Adult 500 | −0.032 ± 0.111 (3/5) | −0.350 ± 0.087 (5/5) | −0.032 ± 0.111 (3/5) | −0.028 ± 0.046 (3/5) |
+| CHILD 500 | −0.119 ± 0.073 (5/5) | +0.018 ± 0.014 (0/5) | +0.018 ± 0.014 (0/5) | −0.048 ± 0.051 (4/5) |
+| INSURANCE 500 | −0.148 ± 0.109 (5/5) | −0.015 ± 0.127 (3/5) | −0.015 ± 0.127 (3/5) | −0.101 ± 0.122 (5/5) |
+| ALARM 500 | −0.327 ± 0.118 (5/5) | −0.008 ± 0.038 (2/5) | −0.008 ± 0.038 (2/5) | −0.211 ± 0.133 (5/5) |
+| Adult 5000 | +0.016 ± 0.015 (0/5) | −0.287 ± 0.037 (5/5) | +0.016 ± 0.015 (0/5) | −0.000 ± 0.009 (3/5) |
+| CHILD 5000 | −0.020 ± 0.006 (5/5) | +0.015 ± 0.007 (0/5) | +0.015 ± 0.007 (0/5) | +0.009 ± 0.006 (0/5) |
+| INSURANCE 5000 | −0.011 ± 0.021 (3/5) | −0.063 ± 0.050 (5/5) | −0.011 ± 0.021 (3/5) | −0.011 ± 0.022 (4/5) |
+| ALARM 5000 | −0.015 ± 0.008 (5/5) | −0.006 ± 0.014 (4/5) | −0.009 ± 0.010 (5/5) | −0.024 ± 0.050 (4/5) |
+| Pooled 500 (20 pairs) | −0.157 ± 0.063 (18) | −0.089 ± 0.078 (10) | **−0.009 ± 0.031 (8)** | −0.097 ± 0.048 (17) |
+| Pooled 5000 | −0.007 ± 0.008 (13) | −0.085 ± 0.059 (14) | **+0.003 ± 0.008 (8)** | −0.007 ± 0.011 (11) |
+
+- **Bar not met.** P3 ≈ `val_pick` at both n. Per dataset it tracks the better of its two
+  components: it beats full prefix where `bn_val` does (bnlearn n=500) and nearly matches
+  full prefix on Adult, but it is *worse* than `bn_val` alone on CHILD (0/5 at both n).
+- **The graph matters inside the mixture:** P3 − constant gate (BIC graph) is −0.097 at
+  n=500 (17/20). So the BIC graph, not the mixture, held the constant gate back.
+- Mean gate weights (BN / FP / marginal) at n=500: Adult .22/.72/.06, CHILD .55/.35/.10,
+  INSURANCE .49/.45/.06, ALARM .77/.16/.07. *Interpretation, not tested:* on CHILD the gate
+  gives 35% to full prefix yet loses to `bn_val` alone, consistent with a gate trained on
+  training rows favouring the component that overfits (P4's first suspected cause).
+
+**Utility** (Stage 4, pooled over 4 datasets × 5 seeds): TVD and TSTR equal full prefix
+(n=500: TVD −0.001 ± 0.003, TSTR acc +0.005 ± 0.005, AUC −0.000 ± 0.004; n=5000 all
+|Δ| ≤ 0.002, CIs include 0).
+
+**Privacy** (paired AUC differences, mean [95% t-CI] (pairs where P3 is lower); rows added
+to `loss_mi_paired.csv`, `domias_paired_stage4.csv`, `p2_privacy_paired.csv`,
+`p2_frontier.csv`):
+
+| Attack (targets) | P3 − full prefix, n=500 | P3 − `bn_val`, n=500 | P3 − constant gate, n=500 |
+|---|---|---|---|
+| Loss MI (all rows) | −0.016 [−0.023, −0.009] 17/20 | +0.024 [+0.012, +0.036] 1/20 | −0.005 [−0.011, +0.001] 15/20 |
+| `domias_kde` (high-vuln) | −0.021 [−0.032, −0.010] 17/20 | +0.010 [−0.002, +0.022] 6/20 | −0.001 [−0.012, +0.009] 12/20 |
+| `dcr` (high-vuln) | −0.020 [−0.031, −0.010] 17/20 | +0.009 [−0.002, +0.020] 8/20 | −0.003 [−0.012, +0.006] 11/20 |
+| `domias_bn` (high-vuln) | +0.009 [−0.007, +0.025] 8/20 | −0.004 [−0.018, +0.010] 13/20 | +0.008 [−0.004, +0.020] 6/20 |
+
+At n=5000 every difference is within ±0.015 and loss MI vs full prefix is −0.002
+[−0.003, −0.001] (17/20). Pooled over both n, P3 leaks more than `bn_val` under loss MI
+(+0.014, 5/40), `domias_kde` (+0.009 / +0.012 high-vuln / random, CIs just exclude 0) and
+`dcr` (+0.010 / +0.010).
+
+**Reading.** P3 sits between its components on privacy too: less than full prefix, more
+than `bn_val`. A jointly trained mixture behaves like a learned choice of the better
+component, not like a combination that beats both. This is the pattern P4 has to break:
+C2 (`stack ≤ bn_val`) and C3 (`stack < ens_full_prefix`) are the informative criteria.
+
+*Table note:* the four tables keep their previous rows byte for byte; the P3 rows are
+appended. Rerunning `analyze_loss_mi.py` / `analyze_domias_paired.py` with P3 included
+reproduces every previous row's primary statistics exactly, but shifts the secondary
+bootstrap columns (one random stream is shared across comparisons, and P3 adds
+comparisons), so the P3 rows' `boot_*` values come from that shifted stream.
 
 ### P4: structure stacking — pre-registered 2026-12-02
 

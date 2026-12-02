@@ -284,3 +284,13 @@ def test_hparam_candidates_reuse_the_hparam_seed_choice(tmp_path):
         hparam_candidates(cfg, 1, seed1)
     (seed0 / "metrics.json").write_text(json.dumps({"hparams": chosen, "hparams_from": "search"}))
     assert hparam_candidates(cfg, 1, seed1) == ([chosen], "seed0")
+
+
+def test_scsa_const_gate_bnval_uses_the_bn_val_graph():
+    """P3: same graph and order as bn_val; trains as the constant-gate SCSA."""
+    from tabstruct.train import SCSA_MODEL_VARIANT
+    splits = chain_splits()
+    bn_val = build_graph("bn_val", splits, CFG, np.random.default_rng(0))
+    p3 = build_graph("scsa_const_gate_bnval", splits, CFG, np.random.default_rng(0))
+    assert p3.parents == bn_val.parents and p3.order == bn_val.order
+    assert SCSA_MODEL_VARIANT["scsa_const_gate_bnval"] == "scsa_const_gate"

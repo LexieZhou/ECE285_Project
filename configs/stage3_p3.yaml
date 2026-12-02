@@ -1,0 +1,14 @@
+# P3: constant-gate SCSA whose BN component uses the bn_val graph (validation-selected
+# structure, BIC BN's column order) instead of the BIC graph. Written into
+# results/stage3/ next to scsa / scsa_const_gate, so Stage 4 and loss MI pick it up.
+base: default.yaml
+stage: stage3
+
+grid:
+  seeds: [0, 1, 2, 3, 4]
+  variants: [scsa_const_gate_bnval]
+  datasets:
+    adult: {n: [500, 5000]}
+    child: {n: [500, 5000]}
+    insurance: {n: [500, 5000]}
+    alarm: {n: [500, 5000]}

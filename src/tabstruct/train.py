@@ -57,6 +57,9 @@ CPT_VARIANTS = ("bn_cpt", "bn_bdeu_cpt", "bn_val_cpt")
 RANDOM_DAG = re.compile(r"random_dag_(\d+)")
 # Variants that are not neural graph variants but still use the learned BN's graph/order.
 BN_GRAPH_VARIANTS = ("bn_cpt", "bn_hdp", "smote", "tvae")
+# SCSA variants whose BN component uses another structure (P3). Maps the run's variant
+# name to the SCSA model variant it trains; the graph comes from `build_graph`.
+SCSA_MODEL_VARIANT = {"scsa_const_gate_bnval": "scsa_const_gate"}
 
 
 def parse_n(value: str) -> int | None:
@@ -111,7 +114,7 @@ def build_graph(
             log["structure_score"] = {"score": "bdeu", "equivalent_sample_size": ess}
         return learn_bn(splits.train, max_indegree=max_indegree, score="bdeu",
                         equivalent_sample_size=ess, order=bn.order, name="bn_bdeu")
-    if variant in ("bn_val", "bn_val_cpt"):
+    if variant in ("bn_val", "bn_val_cpt", "scsa_const_gate_bnval"):
         graph, records = select_structure(
             splits.train, splits.val, splits.cardinalities, cfg["structure"]["val_candidates"],
             cfg["baselines"]["bn_cpt"]["smoothing_grid"], max_indegree, order=bn.order,
@@ -382,7 +385,7 @@ def fit_scsa(
             backbone,
             graph.parents,
             gate_hidden=cfg.get("scsa", {}).get("gate_hidden", 16),
-            variant=variant,
+            variant=SCSA_MODEL_VARIANT.get(variant, variant),
             support_threshold=cfg.get("scsa", {}).get("support_threshold", 20),
         ).to(device)
         optimizer = torch.optim.AdamW(
@@ -487,7 +490,7 @@ def fit_scsa(
     model = SCSA(
         backbone, graph.parents,
         gate_hidden=cfg.get("scsa", {}).get("gate_hidden", 16),
-        variant=variant,
+        variant=SCSA_MODEL_VARIANT.get(variant, variant),
         support_threshold=cfg.get("scsa", {}).get("support_threshold", 20),
     ).to(device)
     model.load_state_dict(best_state)

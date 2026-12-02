@@ -56,6 +56,9 @@ MI_COMPARISONS = [
     ("bn_val - full_prefix", "bn_val", "full_prefix"),
     ("bn_val - bn", "bn_val", "bn"),
     ("bn_val - scsa", "bn_val", "scsa"),
+    ("scsa_const_gate_bnval - full_prefix", "scsa_const_gate_bnval", "full_prefix"),
+    ("scsa_const_gate_bnval - bn_val", "scsa_const_gate_bnval", "bn_val"),
+    ("scsa_const_gate_bnval - scsa_const_gate", "scsa_const_gate_bnval", "scsa_const_gate"),
     ("smote - full_prefix", "smote", "full_prefix"),
     ("tvae - full_prefix", "tvae", "full_prefix"),
 ]

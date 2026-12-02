@@ -67,6 +67,35 @@ def test_variants_share_the_bn_order():
         assert graphs[f"random_dag_{k}"].in_degrees() == bn.in_degrees()
 
 
+@pytest.mark.parametrize("variant", ["bn_bdeu", "bn_val", "bn_bdeu_cpt", "bn_val_cpt"])
+def test_structure_variants_share_the_bn_order_and_log_the_choice(variant):
+    splits = chain_splits()
+    bn = build_graph("bn", splits, CFG, np.random.default_rng(0))
+    log = {}
+    graph = build_graph(variant, splits, CFG, np.random.default_rng(0), log)
+    assert graph.order == bn.order  # invariant 3: only the conditioning sets differ
+    assert log["structure_score"]["score"] in ("bic", "aic", "bdeu", "k2")
+    if variant.startswith("bn_val"):
+        assert len(log["structure_search"]) == len(CFG["structure"]["val_candidates"])
+        assert sum(bool(r.get("selected")) for r in log["structure_search"]) == 1
+    skeleton = {frozenset((graph.order[j], graph.order[p]))
+                for j, pa in enumerate(graph.parents) for p in pa}
+    assert {frozenset((0, 1)), frozenset((1, 2))} <= skeleton  # recovers the chain
+
+
+@pytest.mark.parametrize("variant", ["bn_val", "bn_val_cpt"])
+def test_structure_variants_end_to_end(tmp_path, variant):
+    splits = chain_splits()
+    graph = build_graph(variant, splits, CFG, np.random.default_rng(0))
+    metrics = fit_and_evaluate(variant, splits, graph, CFG, tmp_path, seed=0)
+    assert np.load(tmp_path / "train_per_column_nll.npy").shape == (len(splits.train), 4)
+    assert metrics["nll_test"] < 2.7  # true entropy ~2.4 nats/row, marginal ~4.0
+    if variant == "bn_val_cpt":
+        assert len(metrics["hparam_search"]) == len(CFG["baselines"]["bn_cpt"]["smoothing_grid"])
+    else:
+        assert "n_params" in metrics and metrics["hparams"]
+
+
 def test_random_dag_depends_only_on_seed_and_k():
     splits = chain_splits()
     a = build_graph("random_dag_3", splits, CFG, np.random.default_rng(7))

@@ -1,0 +1,18 @@
+# P1: does a better-selected structure recover the true-DAG gain? (PLAN.md Phase 5)
+# Written into results/stage1/ next to the existing variants (new variant dirs only), so
+# the Stage 1 tables, Stage 4 evaluation and loss-MI analysis pick the runs up directly.
+#   bn_bdeu      neural BN, BDeu structure score (fixed ess, no validation needed)
+#   bn_val       neural BN, structure score selected on validation NLL
+#   *_cpt        smoothed-CPT BN on the same graph (milliseconds; neural-vs-counting check)
+# All four use the BIC BN's column order, like full_prefix / bn / SCSA.
+base: default.yaml
+stage: stage1
+
+grid:
+  seeds: [0, 1, 2, 3, 4]
+  variants: [bn_bdeu, bn_val, bn_bdeu_cpt, bn_val_cpt]
+  datasets:
+    adult: {n: [500, 5000]}
+    child: {n: [500, 5000]}
+    insurance: {n: [500, 5000]}
+    alarm: {n: [500, 5000]}

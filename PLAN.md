@@ -660,6 +660,54 @@ are not used to fit the generator.
   `reports/tables/stage4_summary.csv` was generated from the completed
   `results/stage4/` outputs with `scripts/summarize_stage4.py`.
 
+## Plan change (2026-12-01): support gating dropped; structure selection added
+
+**Decision (P0).** The proposal's RQ4 mechanism, support-conditioned gating, is not
+supported by our results, and we no longer frame the method around it:
+- NLL: SCSA beats full prefix at n=500 on 4/4 datasets (−0.01 to −0.12 nats/row), but
+  `scsa_const_gate` (gate without support) matches it everywhere (3.4).
+- White-box loss MI (paired, n=500): SCSA − full prefix −0.014 AUC [−0.021, −0.008],
+  17/20 pairs, largest in low/medium-support rows (−0.036 / −0.031). But SCSA −
+  constant gate is −0.003 [−0.007, +0.001], and no-LOO − SCSA ≈ 0.
+- So the gains come from **mixing** BN and full-prefix conditionals, not from support.
+  Report SCSA as a structural mixture; support gating and LOO are hypotheses we tested
+  and rejected. The support analysis (RQ3) stays: it explains *where* mixing helps.
+- Black-box DOMIAS (BN density) separates none of the variants, not even `bn` vs
+  `full_prefix`, which loss MI separates in 42/42 pairs: privacy conclusions depend on
+  the threat model.
+
+**New experiment (P1): does a better-selected structure recover the true-DAG gain?**
+Stage 1 found that the BIC-learned BN loses to full prefix while the true DAG wins, so
+the loss is structure-learning error (BIC is too sparse at small n). A counting-proxy
+check (bn_cpt, n=500, 3 seeds, unconstrained order) found that choosing the structure
+score on validation NLL beats full prefix on CHILD / INSURANCE / ALARM (−0.2 to −0.45)
+and cuts the Adult gap from +0.68 to +0.15. P1 tests this with the neural model.
+- Variants (all restricted to the BIC BN's column order, so only conditioning sets
+  differ from `full_prefix`, `bn` and SCSA; invariant 3):
+  - `bn_bdeu`: hill climbing with the BDeu score, ess = 10 (pgmpy default, fixed in
+    advance; needs no validation set).
+  - `bn_val`: one graph per score in `structure.val_candidates` (BIC, AIC, BDeu ess 1
+    and 10, K2) on train; keep the graph whose smoothed-CPT BN has the lowest val NLL
+    (`structure/select.py`). Train and val only (invariant 4).
+  - `bn_bdeu_cpt`, `bn_val_cpt`: counting BN on the same graph (neural-vs-counting check).
+  - `metrics.json` records `structure_edges`, `structure_score` and, for `bn_val`, the
+    whole `structure_search`.
+- Grid: `configs/stage1_struct.yaml`, 4 datasets × n ∈ {500, 5000} × 5 seeds, written to
+  `results/stage1/` (new variant dirs only). Then Stage 4 metrics and loss MI.
+- Comparisons added: `bn_bdeu|bn_val − full_prefix`, `bn_val − bn`, `bn_val − true_dag`,
+  `bn_val − bn_val_cpt` (Stage 1 tables); `bn_val − scsa` too (MI tables).
+- Order-constraint check (counting proxy, n=500, seeds 0–2, test NLL): restricting the
+  search to the BIC order costs part of the gain but keeps the bnlearn wins. `bn_val`
+  in BIC order vs neural `full_prefix` (5 seeds): CHILD 12.58 vs 12.67, INSURANCE 13.79
+  vs 13.96, ALARM 11.01 vs 11.34; Adult 13.72 vs 13.36 (unconstrained order: 12.47 /
+  13.64 / 10.90 / 13.51). If the neural grid confirms this, a free-order `bn_val` with a
+  matched `full_prefix` in its order (like `true_dag` / `full_prefix_trueorder`) is the
+  natural follow-up; not implemented yet.
+- [ ] Run the grid, Stage 4 and loss MI on DataHub; record results here.
+- Key questions: does `bn_val` beat full prefix on NLL (RQ1 flips)? Does a denser,
+  better BN keep BN's lower loss-MI AUC, or is there a structure-accuracy vs privacy
+  tradeoff? If time allows (P3): constant-gate mixture with the `bn_val` graph.
+
 ## Phase 5 — Final report and presentation (Dec 1 – Dec 12)
 
 - [x] Record the Stage 4 macro results and completion status in this plan.

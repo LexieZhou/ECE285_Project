@@ -13,7 +13,7 @@ grid:
 sources: [stage1, stage3]
 expected_sources:
   stage1: [marginal, full_prefix, bn, random_dag_0, random_dag_1, random_dag_2,
-           random_dag_3, random_dag_4, bn_cpt, bn_hdp]
+           random_dag_3, random_dag_4, bn_cpt, bn_hdp, bn_bdeu, bn_val]
   stage1_bnlearn_extra: [true_dag, full_prefix_trueorder]
   stage3: [scsa, scsa_const_gate, scsa_two_comp, scsa_hard_backoff, scsa_no_loo]
 baselines:

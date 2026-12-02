@@ -14,6 +14,17 @@ data:
 structure:
   max_indegree: 3
   n_random_dags: 5
+  # bn_bdeu: BDeu structure score with this equivalent sample size (pgmpy's default,
+  # fixed in advance, not tuned).
+  bdeu_ess: 10.0
+  # bn_val: structure scores tried on the training split; the graph whose smoothed-CPT
+  # BN has the lowest validation NLL is used. Both stay in the BIC BN's column order.
+  val_candidates:
+    - {score: bic}
+    - {score: aic}
+    - {score: bdeu, equivalent_sample_size: 1.0}
+    - {score: bdeu, equivalent_sample_size: 10.0}
+    - {score: k2}
 
 model:
   dim: 64

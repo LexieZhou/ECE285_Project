@@ -39,6 +39,7 @@ from tabstruct.models.support import SupportTable
 from tabstruct.structure.graphs import Graph
 from tabstruct.structure.learn_bn import graph_from_dag, learn_bn
 from tabstruct.structure.random_dag import degree_matched_random_dag
+from tabstruct.structure.select import select_structure
 from tabstruct.utils import (
     load_config,
     resolve_device,
@@ -48,7 +49,11 @@ from tabstruct.utils import (
     set_seed,
 )
 
-NEURAL_VARIANTS = ("marginal", "full_prefix", "bn", "true_dag", "full_prefix_trueorder")
+NEURAL_VARIANTS = (
+    "marginal", "full_prefix", "bn", "true_dag", "full_prefix_trueorder", "bn_bdeu", "bn_val",
+)
+# Counting (smoothed-CPT) BNs; bn_bdeu_cpt / bn_val_cpt use the bn_bdeu / bn_val graph.
+CPT_VARIANTS = ("bn_cpt", "bn_bdeu_cpt", "bn_val_cpt")
 RANDOM_DAG = re.compile(r"random_dag_(\d+)")
 # Variants that are not neural graph variants but still use the learned BN's graph/order.
 BN_GRAPH_VARIANTS = ("bn_cpt", "bn_hdp", "smote", "tvae")
@@ -71,14 +76,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def build_graph(
-    variant: str, splits: DataSplits, cfg: dict[str, Any], rng: np.random.Generator
+    variant: str,
+    splits: DataSplits,
+    cfg: dict[str, Any],
+    rng: np.random.Generator,
+    log: dict[str, Any] | None = None,
 ) -> Graph:
     """Map a variant name to its conditioning graph.
 
-    `bn` and `random_dag_<k>` share the learned BN's topological order; `true_dag` and
-    `full_prefix_trueorder` use the true DAG's order (bnlearn only). `rng` must be fresh
-    from `set_seed`: random DAG k comes from its k-th spawned stream, so it does not
-    depend on which other variants ran.
+    `bn`, `random_dag_<k>`, `bn_bdeu` and `bn_val` share the learned (BIC) BN's
+    topological order; `true_dag` and `full_prefix_trueorder` use the true DAG's order
+    (bnlearn only). `bn_bdeu` searches with the BDeu score and `bn_val` picks a structure
+    score on validation NLL (`structure.select_structure`), both restricted to that order
+    so only the conditioning sets differ from `full_prefix`. `rng` must be fresh from
+    `set_seed`: random DAG k comes from its k-th spawned stream, so it does not depend on
+    which other variants ran. Structure choices are recorded in `log` (saved in
+    metrics.json).
     """
     if variant in ("true_dag", "full_prefix_trueorder"):
         if splits.true_model is None:
@@ -90,7 +103,24 @@ def build_graph(
             return true
         return dataclasses.replace(Graph.full_prefix(true.order), name=variant)
 
-    bn = learn_bn(splits.train, max_indegree=cfg["structure"]["max_indegree"])
+    max_indegree = cfg["structure"]["max_indegree"]
+    bn = learn_bn(splits.train, max_indegree=max_indegree)
+    if variant in ("bn_bdeu", "bn_bdeu_cpt"):
+        ess = float(cfg["structure"]["bdeu_ess"])
+        if log is not None:
+            log["structure_score"] = {"score": "bdeu", "equivalent_sample_size": ess}
+        return learn_bn(splits.train, max_indegree=max_indegree, score="bdeu",
+                        equivalent_sample_size=ess, order=bn.order, name="bn_bdeu")
+    if variant in ("bn_val", "bn_val_cpt"):
+        graph, records = select_structure(
+            splits.train, splits.val, splits.cardinalities, cfg["structure"]["val_candidates"],
+            cfg["baselines"]["bn_cpt"]["smoothing_grid"], max_indegree, order=bn.order,
+        )
+        if log is not None:
+            log["structure_search"] = records
+            log["structure_score"] = {k: v for k, v in next(r for r in records if r.get("selected")).items()
+                                      if k in ("score", "equivalent_sample_size")}
+        return graph
     if variant == "marginal":
         return Graph.marginal(bn.order)
     if variant == "full_prefix":
@@ -596,7 +626,7 @@ def fit_and_evaluate(
         nll, samples, info = fit_scsa(variant, splits, graph, cfg, seed, candidates, out)
     elif is_neural(variant):
         nll, samples, info = fit_neural(splits, graph, cfg, seed, candidates)
-    elif variant == "bn_cpt":
+    elif variant in CPT_VARIANTS:
         nll, samples, info = fit_bn_cpt(splits, graph, cfg, seed)
     elif variant == "bn_hdp":
         nll, samples, info = fit_bn_hdp(splits, graph, cfg, seed)
@@ -638,7 +668,8 @@ def main(argv: list[str] | None = None) -> None:
     save_yaml({**cfg, "run": vars(args)}, out / "config.yaml")
 
     splits = make_splits(args.dataset, args.n, args.seed, cfg)
-    graph = build_graph(args.variant, splits, cfg, rng)
+    structure_log: dict[str, Any] = {}
+    graph = build_graph(args.variant, splits, cfg, rng, structure_log)
     save_json(graph.to_dict(), out / "graph.json")
 
     if is_neural(args.variant):
@@ -647,6 +678,8 @@ def main(argv: list[str] | None = None) -> None:
         candidates, hparams_from = None, "search"
     metrics = fit_and_evaluate(args.variant, splits, graph, cfg, out, args.seed, candidates)
     metrics["hparams_from"] = hparams_from
+    metrics["structure_edges"] = sum(graph.in_degrees())
+    metrics.update(structure_log)
     save_json(metrics, out / "metrics.json")
     print(f"{out}: test NLL {metrics['nll_test']:.4f} nats/row")
 

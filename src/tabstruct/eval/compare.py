@@ -20,6 +20,12 @@ COMPARISONS = [
     ("order: true_dag - full_prefix_trueorder", "true_dag", "full_prefix_trueorder"),
     ("neural vs counts: bn - bn_cpt", "bn", "bn_cpt"),
     ("bn_hdp - bn_cpt", "bn_hdp", "bn_cpt"),
+    # P1: structure selected by BDeu / on validation instead of BIC (same column order).
+    ("bn_bdeu - full_prefix", "bn_bdeu", "full_prefix"),
+    ("bn_val - full_prefix", "bn_val", "full_prefix"),
+    ("bn_val - bn", "bn_val", "bn"),
+    ("bn_val - true_dag", "bn_val", "true_dag"),
+    ("neural vs counts: bn_val - bn_val_cpt", "bn_val", "bn_val_cpt"),
 ]
 
 
@@ -85,7 +91,8 @@ def paired_comparisons(summary: pd.DataFrame, metric: str = "nll_test") -> pd.Da
 
 
 VARIANT_ORDER = ["marginal", "full_prefix", "bn", "random_dag", "true_dag",
-                 "full_prefix_trueorder", "bn_cpt", "bn_hdp"]
+                 "full_prefix_trueorder", "bn_cpt", "bn_hdp", "bn_bdeu", "bn_val",
+                 "bn_bdeu_cpt", "bn_val_cpt"]
 
 
 def _sort_key(col: pd.Series) -> pd.Series:

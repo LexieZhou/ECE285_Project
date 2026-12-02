@@ -52,6 +52,10 @@ MI_COMPARISONS = [
     ("scsa_two_comp - scsa", "scsa_two_comp", "scsa"),
     ("scsa_hard_backoff - scsa", "scsa_hard_backoff", "scsa"),
     ("scsa_hard_backoff - full_prefix", "scsa_hard_backoff", "full_prefix"),
+    ("bn_bdeu - full_prefix", "bn_bdeu", "full_prefix"),
+    ("bn_val - full_prefix", "bn_val", "full_prefix"),
+    ("bn_val - bn", "bn_val", "bn"),
+    ("bn_val - scsa", "bn_val", "scsa"),
     ("smote - full_prefix", "smote", "full_prefix"),
     ("tvae - full_prefix", "tvae", "full_prefix"),
 ]

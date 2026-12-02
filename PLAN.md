@@ -666,19 +666,33 @@ are not used to fit the generator.
 - [x] Generate `reports/tables/stage4_summary.csv` with per-dataset means and intervals.
 - [x] Compare SCSA and full-prefix per test cell by BN-parent support, with paired seed CIs
   and gate weights in `reports/tables/scsa_support_comparison.csv`.
-- [ ] **Paired MI analyses (implemented 2026-12-01, not yet run on the real grid).**
-  Stage 4 compared variants by overlapping per-variant intervals. But within a (dataset,
-  n, seed) every variant is attacked on the same rows, so paired per-seed differences
-  have much more power. Both analyses read saved outputs only (no retraining); code in
-  `eval/paired_mi.py`, tests in `tests/test_paired_mi.py`.
+- [x] **Paired MI analyses completed on DataHub (2026-12-01).** These analyses read saved
+  outputs only (no retraining); code is in `eval/paired_mi.py`, with the runners in
+  `scripts/analyze_loss_mi.py` and `scripts/analyze_domias_paired.py`.
   - `scripts/analyze_loss_mi.py`: white-box loss-based MI on the Stage 1 and Stage 3 runs.
     Members are all training rows and non-members all test rows, scored by -row NLL.
     Cells are subset {all, unique} × row bucket of min_j s_{j,1}, with members
-    leave-one-out as in Stage 2. SCSA runs without `scsa_eval_support: raw` are skipped.
-    Output: `reports/tables/loss_mi_paired.csv` (per-seed detail in `results/analysis/loss_mi/`).
+    leave-one-out as in Stage 2. The run covered 42 paired (dataset, n, seed) groups.
+    Twenty-three additional groups were skipped because the Stage 1 BN run lacked the
+    NLL arrays needed to define the paired reference (19 n=1,000 groups, plus Adult
+    full seeds 1–4); see `reports/tables/loss_mi_skipped.txt`. SCSA runs without
+    `scsa_eval_support: raw` are also skipped. Output:
+    `reports/tables/loss_mi_paired.csv` (per-seed detail remains in git-ignored
+    `results/analysis/loss_mi/`). For all rows pooled across settings, SCSA loss-AUC was
+    0.5285 versus 0.5359 for full-prefix (difference −0.0073, 95% CI [−0.0110, −0.0037],
+    SCSA lower in 32/42 pairs). SCSA versus BN was +0.0204 [0.0134, 0.0274], while SCSA
+    versus the constant gate was −0.0014 [−0.0033, 0.0005]. Thus SCSA showed less
+    loss-based signal than full-prefix but more than BN; the difference from the
+    constant gate was inconclusive.
   - `scripts/analyze_domias_paired.py`: paired DOMIAS from saved `domias_scores.json`
     (`--stage stage4`; `--stage stage3_mi` for the ablations at every n). It checks that
-    variants share their targets. Output: `reports/tables/domias_paired_<stage>.csv`.
+    variants share their targets. Stage 4 covered 40 paired groups; Stage 3.3 covered 65.
+    Outputs: `reports/tables/domias_paired_stage4.csv` and
+    `reports/tables/domias_paired_stage3_mi.csv`. In Stage 4, SCSA minus full-prefix
+    DOMIAS AUC was +0.0009 [−0.0123, 0.0141] for random targets and −0.0104
+    [−0.0215, 0.0007] for high-vulnerability targets; both CIs include zero. In Stage
+    3.3, SCSA minus constant-gate AUC was −0.0027 [−0.0081, 0.0028] for random targets
+    and −0.0014 [−0.0069, 0.0040] for high-vulnerability targets; both are inconclusive.
   - Both report, per comparison a - b (negative = a leaks less): the mean AUC difference,
     a 95% t-CI over seeds (primary), the number of seeds where a is lower, a Wilcoxon p,
     and a hierarchical bootstrap CI (resampling seeds, then rows). The bootstrap is

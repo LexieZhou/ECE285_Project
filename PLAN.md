@@ -9,28 +9,33 @@
 | 2. Stage 2: support analysis (RQ3) | Nov 5 – Nov 8 | Done |
 | Mid-term report | Nov 9 | Done (go on SCSA; reversed Dec 1, see P0) |
 | 3. Stage 3: SCSA (RQ4) | Nov 10 – Nov 23 | Done (corrected grid Nov 30) |
-| 4. Full experiments + baselines | Nov 24 – Dec 1 | Done; single-environment rerun in progress |
+| 4. Full experiments + baselines | Nov 24 – Dec 1 | Done; single-environment rerun done Dec 2 |
 | 5. Final report + presentation | Dec 1 – Dec 12 | In progress |
 
 **Storyline.** The structure learner is what matters. The BIC-learned BN loses to full
 prefix (RQ1 negative) because BIC is too sparse at small n, yet its edges are informative
 (BN ≪ random DAGs, RQ2) and the true DAG beats full prefix. A BDeu or validation-selected
-graph (P1) beats full prefix at n=500 on CHILD and ALARM in NLL, and on all bnlearn sets
-in loss-MI. SCSA's gains come from mixing BN and full-prefix conditionals, not from
-support gating (P0). Black-box DOMIAS separates no variants.
+graph (P1) beats full prefix at n=500 on CHILD and ALARM in NLL, and leaks less under
+white-box loss MI on every dataset, at no utility cost. SCSA's gains come from mixing BN and
+full-prefix conditionals, not from support gating (P0). The pre-registered black-box attack
+(DOMIAS with a BN density) separates almost nothing and even ranks the P1 graphs slightly
+leakier. But it fails a positive control (it cannot detect SMOTE), and two structure-free
+black-box attacks (product-kernel DOMIAS, DCR) agree with white-box loss MI: BN-family
+generators, including `bn_val`, leak less than full prefix (P2-A). Support-targeted
+back-off adds only a small further privacy gain at an NLL cost (P2-B).
 
 ## Open tasks
 
-- [ ] **Single-environment rerun (own DataHub).** Stage 3 `scsa`, `scsa_const_gate`
-  at n ∈ {500, 5000} (80 runs); Stage 4 for every Stage 1 variant + those two + SMOTE/TVAE
-  (`bn_val`/`bn_bdeu` already done, skipped automatically); then `summarize_stage4.py`,
-  `analyze_loss_mi.py --stages stage1 stage3 --n 500 5000`,
-  `analyze_domias_paired.py --stage stage4`. Results go into this file. The other three
-  ablations and Stage 3 n ∈ {1000, full} stay the teammate's runs (footnote this).
-  A teammate's Stage 1 baselines differ from ours by up to ≈ 0.02 nats/row, so never
-  mix the two sets in a paired comparison, and update all quoted numbers together.
-- [ ] Record Stage 4 DOMIAS / TVD / TSTR for `bn_val` and `bn_bdeu` (P1, from the rerun).
-- [ ] Copy the per-dataset P1 loss-MI breakdown from `reports/tables/loss_mi_p1.csv`.
+- [x] Single-environment rerun (2026-12-02): Stage 3 `scsa`, `scsa_const_gate` at
+  n ∈ {500, 5000}; Stage 4 for all Stage 1 variants + those two + SMOTE/TVAE (700 runs);
+  `summarize_stage4.py`, `analyze_loss_mi.py`, `analyze_domias_paired.py`.
+- [x] Stage 4 DOMIAS / TVD / TSTR and per-dataset loss MI for `bn_val` / `bn_bdeu` (P1).
+- [ ] Record the package versions (pandas, SDV, torch) of the rerun environment.
+- [x] P2-A: rescore saved samples with `domias_kde` and `dcr` (results under P2).
+- [x] P2-B: support back-off sweep on the `bn_val` graph (results under P2).
+- [ ] P2 frontier figure (ΔNLL vs structure-free MI AUC; see P2-B "Use in the report").
+- [ ] Make outlier-target selection platform-independent (vulnerability in exact
+  integer/float64 arithmetic). This changes Stage 4 targets, so only rerun if time allows.
 - [ ] (P3, optional) `scsa_const_gate_bnval`: constant-gate mixture with the `bn_val`
   graph as BN component; a middle point for Adult and INSURANCE n=5000 (40 runs).
 - [ ] (Optional) Adult free-order control: unconstrained-order `bn_val` + `full_prefix`
@@ -293,59 +298,75 @@ all-target AUC, so duplicates do not explain the signal.
   | CHILD `Disease` | 6 | .048/.333/.291/.226/.051/.051 | .333 | .563 | .890 | .984 | 8 |
   | INSURANCE `AntiTheft` | 2 | .419/.581 | .581 | .810 | .890 | .942 | 5 |
 
-**Runs.** 4 datasets × n ∈ {500, 5000} × 5 seeds: the saved Stage 1/3 samples were
-evaluated and SMOTE and TVAE were fit; 740/740 tasks completed (220 missing Stage 1 n=500
-source runs were backfilled first). TabSyn was not run. TVD is against the test table;
-DOMIAS uses the same smoothed-BN density for synthetic and reference data.
-*Environment caveat:* 700 tasks ran with pandas 3.1.1; the 40 TVAE tasks needed SDV
-1.39.0 and pandas 2.3.3.
+**Runs.** 4 datasets × n ∈ {500, 5000} × 5 seeds: the saved Stage 1/3 samples are
+evaluated, and SMOTE and TVAE are fit. TabSyn was not run. TVD is against the test table;
+DOMIAS uses the same smoothed-BN density for synthetic and reference data. The tables
+below come from the 2026-12-02 rerun (700 runs plus the `bn_val` / `bn_bdeu` runs).
 
-**Macro averages** (20 runs per row; random DAG = mean of five; DOMIAS 0.5 = chance;
-per-dataset CIs in `reports/tables/stage4_summary.csv`):
+**Macro averages** (mean over 4 datasets × 5 seeds; random DAG = mean of five; DOMIAS
+0.5 = chance; per-dataset CIs in `reports/tables/stage4_summary.csv`):
 
-| n | Method | TVD ↓ | TSTR acc ↑ | TSTR AUC ↑ | DOMIAS random | DOMIAS high-vuln |
-|---:|---|---:|---:|---:|---:|---:|
-| 500 | SCSA | 0.0675 | 0.7843 | 0.8844 | 0.5597 | 0.5825 |
-| 500 | Full prefix | 0.0696 | 0.7852 | 0.8851 | 0.5594 | 0.5888 |
-| 500 | BN (BIC) | 0.0698 | 0.7654 | 0.8780 | 0.5617 | 0.5885 |
-| 500 | Random DAG | 0.0905 | 0.5490 | 0.6244 | 0.5131 | 0.5379 |
-| 500 | SMOTE | 0.0703 | 0.7708 | 0.8770 | 0.5695 | 0.5837 |
-| 500 | TVAE | 0.1078 | 0.7607 | 0.8698 | 0.5455 | 0.5690 |
-| 5,000 | SCSA | 0.0306 | 0.8247 | 0.9187 | 0.5062 | 0.5427 |
-| 5,000 | Full prefix | 0.0285 | 0.8243 | 0.9183 | 0.5046 | 0.5572 |
-| 5,000 | BN (BIC) | 0.0316 | 0.8122 | 0.9051 | 0.5039 | 0.5627 |
-| 5,000 | Random DAG | 0.0586 | 0.6249 | 0.6989 | 0.5086 | 0.5324 |
-| 5,000 | SMOTE | 0.0323 | 0.8187 | 0.9150 | 0.4996 | 0.5514 |
-| 5,000 | TVAE | 0.0816 | 0.7830 | 0.8966 | 0.4952 | 0.5245 |
+| n | Method | Test NLL | TVD ↓ | TSTR acc ↑ | TSTR AUC ↑ | DOMIAS random | DOMIAS high-vuln |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 500 | Full prefix | 12.830 | 0.0693 | 0.7835 | 0.8867 | 0.5579 | 0.5827 |
+| 500 | BN (BIC) | 13.151 | 0.0696 | 0.7679 | 0.8777 | 0.5529 | 0.5887 |
+| 500 | `bn_bdeu` | 12.771 | 0.0694 | 0.7795 | 0.8828 | 0.5720 | 0.5992 |
+| 500 | `bn_val` | 12.763 | 0.0693 | 0.7810 | 0.8819 | 0.5630 | 0.5951 |
+| 500 | SCSA | 12.769 | 0.0700 | 0.7856 | 0.8842 | 0.5585 | 0.5799 |
+| 500 | Constant gate | 12.771 | 0.0706 | 0.7837 | 0.8837 | 0.5631 | 0.5840 |
+| 500 | Random DAG | 17.764 | 0.0906 | 0.5436 | 0.6189 | 0.5120 | 0.5358 |
+| 500 | SMOTE | — | 0.0703 | 0.7708 | 0.8770 | 0.5646 | 0.5831 |
+| 500 | TVAE | — | 0.1095 | 0.7576 | 0.8670 | 0.5536 | 0.5587 |
+| 5,000 | Full prefix | 12.135 | 0.0284 | 0.8248 | 0.9184 | 0.4971 | 0.5427 |
+| 5,000 | BN (BIC) | 12.340 | 0.0333 | 0.8123 | 0.9047 | 0.5013 | 0.5582 |
+| 5,000 | `bn_bdeu` | 12.236 | 0.0322 | 0.8216 | 0.9129 | 0.4962 | 0.5647 |
+| 5,000 | `bn_val` | 12.213 | 0.0312 | 0.8224 | 0.9141 | 0.4923 | 0.5623 |
+| 5,000 | SCSA | 12.138 | 0.0312 | 0.8257 | 0.9191 | 0.4991 | 0.5502 |
+| 5,000 | Constant gate | 12.134 | 0.0275 | 0.8243 | 0.9190 | 0.5026 | 0.5378 |
+| 5,000 | Random DAG | 17.030 | 0.0585 | 0.6160 | 0.6963 | 0.5076 | 0.5302 |
+| 5,000 | SMOTE | — | 0.0323 | 0.8187 | 0.9150 | 0.4988 | 0.5419 |
+| 5,000 | TVAE | — | 0.0834 | 0.7797 | 0.8945 | 0.4900 | 0.5249 |
 
-SCSA, full prefix and BN are close on utility; random DAGs are far worse; SMOTE is
-competitive; TVAE is worst on TVD and TSTR. Random-target DOMIAS falls from ≈ 0.56 to
-≈ 0.50 with n, while high-vulnerability AUC stays above chance (0.52–0.59).
+(Test NLL averages datasets with different scales: use it only to compare rows.)
+Full prefix, SCSA, the constant gate and the P1 graphs are close on utility. `bn_val` and
+`bn_bdeu` recover most of the BIC BN's TSTR deficit (500: 0.781 vs 0.768, full prefix
+0.784). Random DAGs are far worse, SMOTE is competitive, and TVAE has the worst TVD and
+TSTR. Random-target DOMIAS falls from ≈ 0.56 to ≈ 0.50 with n, while high-vulnerability
+AUC stays above chance (0.52–0.60).
 
-SCSA − full prefix (equal-dataset averages; not paired tests):
+**Paired MI analyses** (`eval/paired_mi.py`; 40 paired groups = 4 datasets × 5 seeds ×
+n ∈ {500, 5000}). Per comparison a − b (negative = a leaks less): mean AUC difference, 95%
+t-CI over seeds (primary), seeds where a is lower, Wilcoxon p, and a hierarchical
+bootstrap CI (secondary, optimistic with 5 seeds). `dataset = ALL` pools over settings.
+- *White-box loss MI* (`scripts/analyze_loss_mi.py` → `reports/tables/loss_mi_paired.csv`;
+  P1 subset in `loss_mi_p1.csv`): members = all training rows, non-members = all test
+  rows, scored by −row NLL; cells are {all, unique} × row bucket. Pooled AUC: SCSA 0.529,
+  full prefix 0.536, BN 0.508, `bn_val` 0.513.
 
-| n | ΔNLL | ΔTVD | ΔTSTR acc | ΔDOMIAS random | ΔDOMIAS high-vuln |
-|---:|---:|---:|---:|---:|---:|
-| 500 | −0.068 | −0.0022 | −0.0009 | +0.0002 | −0.0063 |
-| 5,000 | −0.001 | +0.0021 | +0.0004 | +0.0016 | −0.0145 |
+  | a − b | n=500 | n=5000 |
+  |---|---|---|
+  | BN − full prefix | −0.048 [−0.057, −0.039] 20/20 | −0.007 [−0.009, −0.006] 20/20 |
+  | SCSA − full prefix | −0.012 [−0.017, −0.007] 18/20 | −0.001 [−0.002, +0.000] 13/20 |
+  | SCSA − BN | +0.036 [+0.024, +0.049] 0/20 | +0.006 [+0.004, +0.009] 4/20 |
+  | SCSA − constant gate | −0.001 [−0.004, +0.002] 6/20 | +0.001 [+0.000, +0.002] 5/20 |
 
-**Paired MI analyses** (2026-12-01; `eval/paired_mi.py`). Per comparison a − b (negative
-= a leaks less): mean AUC difference, 95% t-CI over seeds (primary), seeds where a is
-lower, Wilcoxon p, and a hierarchical bootstrap CI (secondary, optimistic with 5 seeds).
-`dataset = ALL` pools over settings; TPR@1%FPR is left empty for cells with < 100
-non-members.
-- *White-box loss MI* (`scripts/analyze_loss_mi.py` → `reports/tables/loss_mi_paired.csv`):
-  members = all training rows, non-members = all test rows, by −row NLL; cells are
-  {all, unique} × row bucket. It covers 42 paired groups. 23 were skipped because their
-  Stage 1 BN run lacked NLL arrays (19 at n=1000, plus Adult full seeds 1–4;
-  `loss_mi_skipped.txt`). Pooled AUC: SCSA 0.5285, full prefix 0.5359; SCSA − full
-  prefix −0.0073 [−0.0110, −0.0037] (32/42);
-  SCSA − BN +0.0204 [0.0134, 0.0274]; SCSA − constant gate −0.0014 [−0.0033, 0.0005].
-- *Paired DOMIAS* (`scripts/analyze_domias_paired.py` →
-  `domias_paired_stage4.csv`, `domias_paired_stage3_mi.csv`; 40 and 65 groups). Stage 4
-  SCSA − full prefix: random +0.0009 [−0.0123, 0.0141], high-vuln −0.0104
-  [−0.0215, 0.0007]. Stage 3.3 SCSA − constant gate: −0.0027 [−0.0081, 0.0028] /
-  −0.0014 [−0.0069, 0.0040]. All CIs include 0.
+- *Paired DOMIAS* (`scripts/analyze_domias_paired.py` → `domias_paired_stage4.csv`;
+  all targets, pooled over n=500 and 5000, 40 pairs):
+
+  | a − b | Random targets | High-vulnerability targets |
+  |---|---|---|
+  | BN − full prefix | −0.000 [−0.012, +0.011] 20/40 | +0.011 [−0.002, +0.024] 17/40 |
+  | SCSA − full prefix | +0.001 [−0.008, +0.011] 19/40 | +0.002 [−0.010, +0.015] 19/40 |
+  | SCSA − constant gate | −0.004 [−0.013, +0.005] 21/40 | +0.004 [−0.005, +0.013] 22/40 |
+  | `bn_val` − full prefix | +0.000 [−0.010, +0.010] 20/40 | **+0.016 [+0.004, +0.029]** 15/40 |
+  | `bn_bdeu` − full prefix | +0.007 [−0.003, +0.016] 16/40 | **+0.019 [+0.009, +0.030]** 11/40 |
+  | SMOTE − full prefix | +0.004 [−0.007, +0.015] 16/40 | −0.000 [−0.014, +0.014] 18/40 |
+  | TVAE − full prefix | −0.006 [−0.022, +0.011] 24/40 | **−0.021 [−0.035, −0.007]** 27/40 |
+
+  Only the P1 graphs (more high-vulnerability signal, mostly at n=5000: `bn_val`
+  +0.020 [+0.003, +0.036]) and TVAE (less signal, but the worst utility) differ from full
+  prefix. Stage 3.3 (all n): SCSA − constant gate −0.003
+  [−0.008, +0.003] / −0.001 [−0.007, +0.004] (`domias_paired_stage3_mi.csv`).
 
 ---
 
@@ -353,16 +374,18 @@ non-members.
 
 ### P0: support gating dropped
 
-- NLL: SCSA beats full prefix at n=500 on 4/4 datasets (−0.01 to −0.12), but
-  `scsa_const_gate` matches it everywhere.
-- Loss MI (paired, n=500): SCSA − full prefix −0.014 [−0.021, −0.008] (17/20), largest in
-  low/medium-support rows (−0.036 / −0.031). But SCSA − constant gate is −0.003
-  [−0.007, +0.001], and no-LOO − SCSA ≈ 0.
+*Numbers updated 2026-12-02 from the single-environment rerun.*
+- NLL: SCSA beats full prefix at n=500 on 4/4 datasets (−0.016 to −0.115, 4/5 seeds
+  each), but `scsa_const_gate` matches it everywhere (|Δ| ≤ 0.012 at n=500, ≤ 0.02 at 5000).
+- Loss MI (paired, n=500): SCSA − full prefix −0.012 [−0.017, −0.007] (18/20), largest in
+  low/medium-support rows (−0.031 / −0.026). But SCSA − constant gate is −0.001
+  [−0.004, +0.002], and no-LOO − SCSA ≈ 0.
 - So the gains come from **mixing** BN and full-prefix conditionals, not from support.
   SCSA is reported as a structural mixture; support gating and LOO were tested and
   rejected. RQ3 stays, since it explains *where* mixing helps.
-- Black-box DOMIAS separates no variants, not even `bn` vs `full_prefix`, which loss MI
-  separates in 42/42 pairs. Privacy conclusions depend on the threat model.
+- Black-box DOMIAS does not separate SCSA, the constant gate, BN or full prefix, not even
+  `bn` vs `full_prefix`, which loss MI separates in 40/40 pairs. Privacy conclusions
+  depend on the threat model.
 
 ### P1: better structure selection
 
@@ -408,23 +431,156 @@ Variants, all in the BIC BN's column order (invariant 3), using train + val only
   INSURANCE 13.79 vs 13.96, ALARM 11.01 vs 11.34, Adult 13.72 vs 13.36; with free order
   `bn_val` reaches 12.47 / 13.64 / 10.90 / 13.51.
 
-**Loss-based MI** (2026-12-02; `reports/tables/loss_mi_p1.csv`, made on DataHub with
-`analyze_loss_mi.py --stages stage1 --n 500 5000`, not yet in the repo). AUC differences
-pooled over the 4 datasets (20 seed pairs), [95% bootstrap CI], pairs where the first
-variant is lower; same Stage 1 runs as the NLL table:
+**Loss-based MI** (2026-12-02; `reports/tables/loss_mi_p1.csv`, `loss_mi_paired.csv`).
+Paired AUC differences, mean [95% t-CI] (seeds where the first variant is lower); all
+targets, all buckets; same Stage 1 runs as the NLL table:
 
-| Comparison | n=500 | n=5000 |
-|---|---|---|
-| `bn − full_prefix` | −0.048 [−0.057, −0.039] (20/20) | — |
-| `bn_val − full_prefix` | −0.040 [−0.048, −0.032] (20/20) | −0.006 (20/20) |
-| `bn_val − bn` | +0.008 [+0.005, +0.011] (bn_val higher in 19/20) | +0.001 |
+| | `bn_val` − FP, n=500 | `bn_val` − FP, n=5000 | `bn_val` − BN, n=500 | `bn_val` − SCSA, n=500 |
+|---|---|---|---|---|
+| CHILD | −0.029 [−0.035, −0.022] 5/5 | −0.006 [−0.008, −0.004] 5/5 | +0.006 [+0.004, +0.008] 0/5 | −0.014 [−0.028, +0.000] 4/5 |
+| ALARM | −0.026 [−0.031, −0.022] 5/5 | −0.002 [−0.003, −0.001] 5/5 | +0.004 [−0.002, +0.011] 1/5 | −0.006 [−0.012, +0.000] 4/5 |
+| INSURANCE | −0.041 [−0.052, −0.030] 5/5 | −0.007 [−0.008, −0.006] 5/5 | +0.012 [+0.001, +0.023] 0/5 | −0.033 [−0.049, −0.017] 5/5 |
+| Adult | −0.064 [−0.075, −0.053] 5/5 | −0.010 [−0.011, −0.008] 5/5 | +0.010 [+0.003, +0.018] 0/5 | −0.059 [−0.083, −0.036] 5/5 |
+| All | −0.040 [−0.048, −0.032] 20/20 | −0.006 [−0.008, −0.005] 20/20 | +0.008 [+0.005, +0.011] 1/20 | −0.028 [−0.039, −0.017] 18/20 |
 
-- `bn_val` leaks less than full prefix in every pair (5/5 per dataset) and keeps ≈ 83% of
-  the BIC BN's MI advantage, while gaining 0.2–0.5 nats/row in NLL. `bn_bdeu` ≈ `bn_val`.
-- bnlearn n=500: `bn_val` beats SCSA on both axes (NLL 0.07–0.23 lower; loss-MI vs full
-  prefix −0.040 vs −0.014). So the MI drop is not just worse fit. The SCSA numbers come
-  from the earlier Stage 3 runs and will be updated after the rerun.
+(`bn_bdeu` − FP: −0.040 [−0.048, −0.032] at 500, −0.006 at 5000; BN − FP: −0.048 /
+−0.007.)
+- `bn_val` leaks less than full prefix in every seed pair at both n. The gap is largest in
+  low/medium-support rows (n=500: −0.082 / −0.066 vs −0.037 in high). It keeps ≈ 83% of
+  the BIC BN's MI advantage while gaining 0.2–0.5 nats/row in NLL. `bn_bdeu` ≈ `bn_val`.
+- bnlearn n=500 vs SCSA: `bn_val` has lower NLL (CHILD −0.071 5/5, INSURANCE −0.084 3/5,
+  ALARM −0.205 5/5) and lower loss-MI (−0.006 to −0.033; the CHILD/ALARM CIs touch 0).
+  So the MI drop is not just worse fit.
 - Adult is a real tradeoff: loss-MI 0.064 lower than full prefix, NLL 0.32 worse.
+
+**Utility and black-box DOMIAS** (Stage 4, see the Phase 4 tables). TVD and TSTR of
+`bn_val` / `bn_bdeu` are close to full prefix and better than the BIC BN. Under DOMIAS
+they show *more* high-vulnerability signal than full prefix (+0.016 / +0.019 pooled,
+CIs exclude 0, mostly from n=5000), and no difference on random targets. So the white-box
+gain does not carry over to the black-box attack. The report should present both and say
+the privacy claim is threat-model specific.
+
+### P2: black-box diagnostics (A) and support back-off (B) — pre-registered 2026-12-02
+
+Written before any A or B result was computed. All results below are reported whatever
+they show.
+
+**Why.** The DOMIAS density `p_G` is a BIC-learned BN (`max_indegree` 3) fit on the n
+synthetic rows, the same family as the BN generators. Every BN-family generator has a
+higher high-vulnerability DOMIAS AUC than full prefix (`bn` +0.011, `bn_val` +0.016,
+`bn_bdeu` +0.019); SCSA is +0.002 and TVAE −0.021. Two explanations: (i) estimator
+alignment, where the attack fits BN-generated data better; (ii) real leakage, where denser
+graphs have more low-support CPT rows and reproduce rare training configurations. After
+Holm correction over the 20 pooled Stage 4 comparisons, only `bn_bdeu` (p = 0.017)
+survives; `bn_val` gives p = 0.23.
+
+**A — rescoring saved samples (no retraining).** Same targets for every variant of a
+(dataset, n, seed); n ∈ {500, 5000}; our-environment variants only. Three attacks:
+1. `domias_bn`: the Stage 4 attack, recomputed locally (control).
+2. `domias_kde`: DOMIAS with an Aitchison–Aitken product-kernel density (the "KDE on
+   one-hot" option of Phase 3.3), with no structure. The bandwidth λ ∈ {0.001, 0.003,
+   0.01, 0.03, 0.1, 0.2, 0.3, 0.4} is chosen per density by leave-one-out likelihood on
+   (up to 1,000 of) the rows that density is fit on; the attacker has those rows.
+3. `dcr`: score = −(Hamming distance to the nearest synthetic row), ties broken by the
+   number of synthetic rows at that distance.
+
+Reading: if the BN-family excess on high-vulnerability targets disappears under
+`domias_kde` and `dcr`, it is estimator alignment (i); if it persists, it is leakage (ii).
+*Reproducibility note:* outlier targets rank rows by a float32 vulnerability score whose
+mathematically tied values differ in the last bits between DataHub (x86) and macOS (ARM).
+So locally rebuilt outlier targets differ from the saved Stage 4 ones near the top-100
+cutoff; random targets reproduce exactly. A therefore recomputes all three attacks on the
+local targets, and the saved Stage 4 tables stay as they are.
+
+**B — support back-off on the `bn_val` graph (counting proxy).** Hierarchical back-off
+CPTs (`BNHDPGenerator` with a fixed concentration α for every level): a CPT row with
+support s keeps weight s/(s + α) on its own counts and backs off to the next coarser
+parent set otherwise. Grid α ∈ {0.3, 1, 3, 10, 30, 100, 300} (`bnval_backoff_a<α>`).
+Control: uniform BDeu smoothing toward uniform, ess ∈ {1, 10, 100, 1000, 10000}
+(`bnval_bdeu_e<ess>`). Fit on train; graph from the Stage 1 `bn_val` run of the same
+(dataset, n, seed). Metrics: test NLL, TVD, loss MI, and the three A attacks on the A
+targets. Runs go to `results/stage_b/`.
+- **Selection rule (validation only):** per (dataset, n, seed), α\* = the largest α
+  whose val NLL ≤ the val NLL of that seed's neural `full_prefix`. If no α qualifies,
+  α\* = argmin val NLL. Reported as `bnval_backoff_sel`. DOMIAS, test and reference data
+  are never used to pick α (invariant 4); the full curves are reported as well.
+- **Caveat:** counting and neural models on the same graph agree on NLL (≤ 0.06) but not
+  on DOMIAS (n=500 high-vulnerability: `bn_cpt` 0.602 vs `bn` 0.589). Any point B
+  recommends must be confirmed with the neural model before it is claimed for the method.
+
+**A results (2026-12-02).** `scripts/rescore_privacy.py` → `results/privacy_rescore/`;
+`scripts/analyze_privacy_rescore.py` → `reports/tables/p2_privacy_paired.csv`. 780 runs
+(our-environment variants × 40 settings) × 3 attacks. The recomputed `domias_bn` matches the
+saved Stage 4 random-target scores exactly (max |Δ| = 0 in all 40 settings).
+
+Paired AUC differences vs full prefix, pooled over n ∈ {500, 5000} (40 pairs), all targets,
+mean [95% t-CI] (pairs where the first variant is lower):
+
+| a − full prefix | High-vuln: `domias_bn` | High-vuln: `domias_kde` | High-vuln: `dcr` | Random: `domias_kde` | Random: `dcr` |
+|---|---|---|---|---|---|
+| BN | +0.012 [−0.001, +0.025] 17 | −0.036 [−0.046, −0.026] 34 | −0.033 [−0.042, −0.024] 33 | −0.022 [−0.033, −0.011] 32 | −0.016 [−0.022, −0.010] 34 |
+| `bn_val` | +0.016 [+0.004, +0.029] 16 | −0.022 [−0.029, −0.015] 32 | −0.022 [−0.030, −0.014] 33 | −0.012 [−0.022, −0.001] 28 | −0.011 [−0.017, −0.004] 29 |
+| `bn_bdeu` | +0.020 [+0.009, +0.031] 11 | −0.020 [−0.029, −0.011] 29 | −0.024 [−0.034, −0.014] 32 | −0.014 [−0.024, −0.003] 29 | −0.011 [−0.017, −0.005] 27 |
+| SCSA | +0.003 [−0.010, +0.016] 20 | −0.016 [−0.026, −0.007] 32 | −0.015 [−0.025, −0.005] 30 | −0.000 [−0.011, +0.010] 22 | −0.002 [−0.006, +0.003] 21 |
+| SMOTE | +0.001 [−0.013, +0.015] 18 | +0.256 [+0.244, +0.268] 0 | +0.272 [+0.258, +0.287] 0 | +0.226 [+0.206, +0.245] 0 | +0.157 [+0.139, +0.174] 0 |
+| TVAE | −0.021 [−0.035, −0.007] 27 | +0.061 [+0.044, +0.077] 5 | +0.060 [+0.045, +0.075] 6 | +0.037 [+0.018, +0.055] 11 | +0.021 [+0.010, +0.032] 13 |
+
+Mean high-vulnerability AUC at n=500 (`domias_bn` / `domias_kde` / `dcr`): full prefix
+0.583 / 0.580 / 0.556; `bn_val` 0.595 / 0.549 / 0.527; SMOTE 0.583 / 0.819 / 0.811.
+- **The BN-DOMIAS excess of BN-family generators is an estimator artifact, explanation
+  (i).** Under both structure-free attacks the sign flips: BN, `bn_val` and `bn_bdeu`
+  leak *less* than full prefix, in line with white-box loss MI. Per dataset,
+  `bn_val − full_prefix` on high-vulnerability targets has a negative mean in 8/8
+  (dataset, n) settings under both attacks (weakest: `domias_kde` Adult n=5000, −0.006,
+  2/5 seeds).
+- **BN-DOMIAS fails the positive control.** SMOTE interpolates between training rows and
+  is caught by both structure-free attacks (AUC ≈ 0.8), but BN-DOMIAS scores it like full
+  prefix (+0.001). TVAE also flips sign. A BIC BN fit on n synthetic rows cannot represent
+  near-copies of rare rows, so `domias_bn` mostly measures how well a BN fits the
+  generator's output. Report `domias_bn` as the pre-registered attack, and `domias_kde` /
+  `dcr` as the structure-free check that changes its reading.
+- Counting vs neural on the same graph (`bn_cpt − bn`, `bn_val_cpt − bn_val`) does not
+  differ under any attack (all CIs include 0).
+
+**B results (2026-12-02).** `scripts/run_backoff_sweep.py` → `results/stage_b/` (13
+variants × 40 settings, all completed); scored with all three attacks and loss MI by the
+A scripts; per-variant means in `reports/tables/p2_frontier.csv`. The validation rule found
+an admissible α in 19/40 settings (neural `full_prefix` val NLL is optimistic because it
+early-stops on val); the selected α was 3, 10 or 30 everywhere.
+
+Mean difference vs full prefix, bnlearn n=500 (3 datasets × 5 seeds; negative = better):
+
+| Variant | ΔNLL | Δloss MI | ΔKDE high-vuln | ΔDCR high-vuln |
+|---|---:|---:|---:|---:|
+| `bn_val_cpt` (val-selected BDeu) | −0.196 | −0.028 | −0.036 | −0.031 |
+| back-off α = 3 | −0.072 | −0.027 | −0.043 | −0.035 |
+| back-off α = 10 | −0.017 | −0.033 | −0.048 | −0.039 |
+| back-off α = 30 | +0.337 | −0.040 | −0.055 | −0.047 |
+| back-off selected | −0.057 | −0.031 | −0.046 | −0.037 |
+| BDeu ess = 100 (control) | +0.482 | −0.038 | −0.046 | −0.040 |
+| BDeu ess = 1000 (control) | +5.309 | −0.051 | −0.063 | −0.053 |
+
+Paired, pooled over the 4 datasets (20 pairs), back-off selected − `bn_val_cpt`:
+- n=500: KDE high-vuln −0.008 [−0.015, −0.001], DCR −0.003 [−0.011, +0.005], loss
+  −0.003 [−0.004, −0.001]; NLL +0.140 ± 0.083 (bnlearn), +0.169 ± 0.076 (Adult).
+- n=5000: KDE −0.008 [−0.016, −0.001], DCR −0.005 [−0.009, −0.001]; NLL +0.016 ± 0.005
+  (bnlearn), −0.005 ± 0.020 (Adult).
+- Back-off selected − neural `bn_val`: no attack differs (all CIs include 0).
+
+Reading:
+- **Support-targeted back-off beats uniform smoothing.** For the same privacy, BDeu has
+  to flatten every CPT row and pays far more NLL (KDE −0.046: back-off α = 10 is still
+  0.017 *better* than full prefix in NLL; BDeu ess = 100 is 0.48 worse).
+- **But the structure already does most of the work.** On top of `bn_val_cpt`, the
+  selected back-off buys ≈ 0.008 AUC (KDE) for 0.14–0.17 nats/row at n=500, and nothing
+  measurable against neural `bn_val`. Support is a weak extra lever here too, consistent
+  with P0. It is not claimed as a method improvement and needs no neural confirmation.
+- Adult: no α removes the NLL deficit (+0.36 to +0.54 vs full prefix). At n=5000 the
+  counting proxy leaks slightly more than full prefix on high-vulnerability targets
+  (KDE +0.01 to +0.02), whereas neural `bn_val` leaks less. So the proxy is unreliable on
+  Adult n=5000.
+- **Use in the report:** one frontier figure (ΔNLL vs ΔKDE/DCR AUC: full prefix, neural
+  `bn_val`, SCSA, SMOTE, TVAE, the back-off curve and the BDeu curve).
 
 ---
 
@@ -436,4 +592,3 @@ variant is lower; same Stage 1 runs as the NLL table:
 | Column-order confound | Shared BN order; matched full-prefix control for the true DAG |
 | "BN helps" = under-regularized full prefix | Per-variant hparam grid (dropout, weight decay) |
 | DOMIAS unstable at n=500 | Pool seeds, bootstrap CIs, add loss-based MI |
-| Mixed environments across runs | Single-environment rerun; never pair runs across environments |

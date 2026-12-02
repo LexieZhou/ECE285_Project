@@ -82,3 +82,26 @@ def test_samples_follow_the_cpts():
     samples = gen.sample(20_000, seed=0)
     assert list(samples.columns) == COLUMNS
     assert abs((samples["a"] == samples["c"]).mean() - (train["a"] == train["c"]).mean()) < 0.02
+
+
+def test_fixed_concentration_backs_off_by_support():
+    """P2-B relies on this: with one parent and a fixed concentration alpha, a CPT row with
+    support s puts weight s / (s + alpha) on its own empirical distribution and the rest on
+    the (smoothed) marginal, so low-support rows back off and high-support rows do not."""
+    rng = np.random.default_rng(1)
+    a = np.r_[np.zeros(200, int), np.ones(3, int), np.full(40, 2)]  # supports 200 / 3 / 40
+    c = rng.integers(0, 4, len(a))
+    train = pd.DataFrame({"a": a, "b": 0, "c": c, "d": 0})
+    graph = graph_from_dag([(0, 2)], d=4, name="bn")
+    j = graph.order.index(2)
+    for alpha in (1.0, 30.0, 1e4):
+        gen = BNHDPGenerator(graph, concentration=alpha).fit(train, CARDS)
+        counts = np.zeros(4)
+        np.add.at(counts, c, 1)
+        marginal = (counts + alpha / 4) / (len(c) + alpha)
+        for value in range(3):
+            rows = c[a == value]
+            s = len(rows)
+            empirical = np.bincount(rows, minlength=4) / s
+            expected = (s * empirical + alpha * marginal) / (s + alpha)
+            np.testing.assert_allclose(gen.cpts[j][value], expected)

@@ -11,6 +11,7 @@
 | 3. Stage 3: SCSA (RQ4) | Nov 10 – Nov 23 | Done (corrected grid Nov 30) |
 | 4. Full experiments + baselines | Nov 24 – Dec 1 | Done; single-environment rerun done Dec 2 |
 | 5. Final report + presentation | Dec 1 – Dec 12 | In progress |
+| P4. Structure stacking (method) | Dec 2 – Dec 5 | Done Dec 2: C1–C4 all hold (results under P4); phase 2 open |
 
 **Storyline.** The structure learner is what matters. The BIC-learned BN loses to full
 prefix (RQ1 negative) because BIC is too sparse at small n, yet its edges are informative
@@ -22,7 +23,12 @@ full-prefix conditionals, not from support gating (P0). The pre-registered black
 leakier. But it fails a positive control (it cannot detect SMOTE), and two structure-free
 black-box attacks (product-kernel DOMIAS, DCR) agree with white-box loss MI: BN-family
 generators, including `bn_val`, leak less than full prefix (P2-A). Support-targeted
-back-off adds only a small further privacy gain at an NLL cost (P2-B).
+back-off adds only a small further privacy gain at an NLL cost (P2-B). The method (P4):
+per-column stacking of separately trained `bn_val` and full-prefix models, with weights
+fit on validation rows, beats full prefix, `bn_val`, `val_pick` and a parameter-matched
+two-model ensemble on NLL (pre-registered C1–C3), cuts excess NLL over the true BN by
+22–39%, and leaks less than full prefix and the ensemble under loss MI and both
+structure-free attacks (C4), with utility unchanged.
 
 ## Open tasks
 
@@ -36,8 +42,18 @@ back-off adds only a small further privacy gain at an NLL cost (P2-B).
 - [ ] P2 frontier figure (ΔNLL vs structure-free MI AUC; see P2-B "Use in the report").
 - [ ] Make outlier-target selection platform-independent (vulnerability in exact
   integer/float64 arithmetic). This changes Stage 4 targets, so only rerun if time allows.
-- [ ] (P3, optional) `scsa_const_gate_bnval`: constant-gate mixture with the `bn_val`
-  graph as BN component; a middle point for Adult and INSURANCE n=5000 (40 runs).
+- [x] (P3) `scsa_const_gate_bnval`: constant-gate mixture with the `bn_val` graph as BN
+  component (40 runs + Stage 4 + structure-free attacks, 2026-12-02; results under P3).
+  It does not clear the bar set before its results (beat `val_pick`).
+- [x] P4 runs: `configs/stage5.yaml` (240 component runs), then `scripts/run_stack.py`
+  (240 stacks; 2026-12-02, DataHub).
+- [x] P4 evaluation: paired NLL / loss MI for the stage 5 variants, Stage 4 metrics and
+  the structure-free attacks on the stacked samples; C1–C4 all hold (results under P4).
+- [x] P4 figures: `stage5_nll_vs_n` (`stack`, `bn_val`, `full_prefix`,
+  `ens_full_prefix`) and `stage5_gain_vs_full_prefix` (paired Δ NLL vs full prefix), both
+  from `make_figures.py --stage stage5`.
+- [ ] P4 phase 2 (only if C1–C3 hold): free column order, denser candidate graphs for
+  Adult, n = 200.
 - [ ] (Optional) Adult free-order control: unconstrained-order `bn_val` + `full_prefix`
   in its order, to separate order from structure (~80 runs).
 - [ ] Manuscript tables (NLL, TVD, TSTR, DOMIAS per model × dataset).
@@ -582,6 +598,270 @@ Reading:
 - **Use in the report:** one frontier figure (ΔNLL vs ΔKDE/DCR AUC: full prefix, neural
   `bn_val`, SCSA, SMOTE, TVAE, the back-off curve and the BDeu curve).
 
+### P3: constant-gate mixture on the `bn_val` graph (results 2026-12-02)
+
+`scsa_const_gate_bnval` is `scsa_const_gate` with the `bn_val` graph as its BN component
+(`configs/stage3_p3.yaml`; same backbone, gate and training as the constant gate). 40 runs
+(4 datasets × n ∈ {500, 5000} × 5 seeds), all completed on DataHub (CUDA, the environment
+of the 2026-12-02 rerun), plus Stage 4 and the P2-A attacks. Its graph equals the Stage 1
+`bn_val` graph in 39/40 runs; in Adult n=5000 seed 1 one parent differs (AIC hill climbing,
+same edge count and validation NLL to 4 decimals, so a tie broken differently).
+Bar fixed before the results: it has to beat `val_pick` (choose `bn_val` or `full_prefix`
+by total validation NLL), not only full prefix.
+
+**NLL** (P3 − b, test nats/row; mean ± 95% t-CI, seeds where P3 is lower):
+
+| | − full prefix | − `bn_val` | − `val_pick` | − constant gate (BIC) |
+|---|---|---|---|---|
+| Adult 500 | −0.032 ± 0.111 (3/5) | −0.350 ± 0.087 (5/5) | −0.032 ± 0.111 (3/5) | −0.028 ± 0.046 (3/5) |
+| CHILD 500 | −0.119 ± 0.073 (5/5) | +0.018 ± 0.014 (0/5) | +0.018 ± 0.014 (0/5) | −0.048 ± 0.051 (4/5) |
+| INSURANCE 500 | −0.148 ± 0.109 (5/5) | −0.015 ± 0.127 (3/5) | −0.015 ± 0.127 (3/5) | −0.101 ± 0.122 (5/5) |
+| ALARM 500 | −0.327 ± 0.118 (5/5) | −0.008 ± 0.038 (2/5) | −0.008 ± 0.038 (2/5) | −0.211 ± 0.133 (5/5) |
+| Adult 5000 | +0.016 ± 0.015 (0/5) | −0.287 ± 0.037 (5/5) | +0.016 ± 0.015 (0/5) | −0.000 ± 0.009 (3/5) |
+| CHILD 5000 | −0.020 ± 0.006 (5/5) | +0.015 ± 0.007 (0/5) | +0.015 ± 0.007 (0/5) | +0.009 ± 0.006 (0/5) |
+| INSURANCE 5000 | −0.011 ± 0.021 (3/5) | −0.063 ± 0.050 (5/5) | −0.011 ± 0.021 (3/5) | −0.011 ± 0.022 (4/5) |
+| ALARM 5000 | −0.015 ± 0.008 (5/5) | −0.006 ± 0.014 (4/5) | −0.009 ± 0.010 (5/5) | −0.024 ± 0.050 (4/5) |
+| Pooled 500 (20 pairs) | −0.157 ± 0.063 (18) | −0.089 ± 0.078 (10) | **−0.009 ± 0.031 (8)** | −0.097 ± 0.048 (17) |
+| Pooled 5000 | −0.007 ± 0.008 (13) | −0.085 ± 0.059 (14) | **+0.003 ± 0.008 (8)** | −0.007 ± 0.011 (11) |
+
+- **Bar not met.** P3 ≈ `val_pick` at both n. Per dataset it tracks the better of its two
+  components: it beats full prefix where `bn_val` does (bnlearn n=500) and nearly matches
+  full prefix on Adult, but it is *worse* than `bn_val` alone on CHILD (0/5 at both n).
+- **The graph matters inside the mixture:** P3 − constant gate (BIC graph) is −0.097 at
+  n=500 (17/20). So the BIC graph, not the mixture, held the constant gate back.
+- Mean gate weights (BN / FP / marginal) at n=500: Adult .22/.72/.06, CHILD .55/.35/.10,
+  INSURANCE .49/.45/.06, ALARM .77/.16/.07. *Interpretation, not tested:* on CHILD the gate
+  gives 35% to full prefix yet loses to `bn_val` alone, consistent with a gate trained on
+  training rows favouring the component that overfits (P4's first suspected cause).
+
+**Utility** (Stage 4, pooled over 4 datasets × 5 seeds): TVD and TSTR equal full prefix
+(n=500: TVD −0.001 ± 0.003, TSTR acc +0.005 ± 0.005, AUC −0.000 ± 0.004; n=5000 all
+|Δ| ≤ 0.002, CIs include 0).
+
+**Privacy** (paired AUC differences, mean [95% t-CI] (pairs where P3 is lower); rows added
+to `loss_mi_paired.csv`, `domias_paired_stage4.csv`, `p2_privacy_paired.csv`,
+`p2_frontier.csv`):
+
+| Attack (targets) | P3 − full prefix, n=500 | P3 − `bn_val`, n=500 | P3 − constant gate, n=500 |
+|---|---|---|---|
+| Loss MI (all rows) | −0.016 [−0.023, −0.009] 17/20 | +0.024 [+0.012, +0.036] 1/20 | −0.005 [−0.011, +0.001] 15/20 |
+| `domias_kde` (high-vuln) | −0.021 [−0.032, −0.010] 17/20 | +0.010 [−0.002, +0.022] 6/20 | −0.001 [−0.012, +0.009] 12/20 |
+| `dcr` (high-vuln) | −0.020 [−0.031, −0.010] 17/20 | +0.009 [−0.002, +0.020] 8/20 | −0.003 [−0.012, +0.006] 11/20 |
+| `domias_bn` (high-vuln) | +0.009 [−0.007, +0.025] 8/20 | −0.004 [−0.018, +0.010] 13/20 | +0.008 [−0.004, +0.020] 6/20 |
+
+At n=5000 every difference is within ±0.015 and loss MI vs full prefix is −0.002
+[−0.003, −0.001] (17/20). Pooled over both n, P3 leaks more than `bn_val` under loss MI
+(+0.014, 5/40), `domias_kde` (+0.009 / +0.012 high-vuln / random, CIs just exclude 0) and
+`dcr` (+0.010 / +0.010).
+
+**Reading.** P3 sits between its components on privacy too: less than full prefix, more
+than `bn_val`. A jointly trained mixture behaves like a learned choice of the better
+component, not like a combination that beats both. This is the pattern P4 has to break:
+C2 (`stack ≤ bn_val`) and C3 (`stack < ens_full_prefix`) are the informative criteria.
+
+*Table note:* the four tables keep their previous rows byte for byte; the P3 rows are
+appended. Rerunning `analyze_loss_mi.py` / `analyze_domias_paired.py` with P3 included
+reproduces every previous row's primary statistics exactly, but shifts the secondary
+bootstrap columns (one random stream is shared across comparisons, and P3 adds
+comparisons), so the P3 rows' `boot_*` values come from that shifted stream.
+
+### P4: structure stacking — pre-registered 2026-12-02
+
+Written before any stage 5 run. All results below are reported whatever they show.
+
+**Why.** P0: the SCSA gain comes from mixing BN and full-prefix conditionals. But the
+constant gate (BIC graph, shared backbone, gate trained on the training loss) loses to
+`bn_val` alone on bnlearn n=500 (12.61 / 13.89 / 11.24 vs 12.54 / 13.80 / 11.03). Two
+suspected causes: a gate trained on training rows favours the component that overfits,
+and a shared backbone removes the diversity between components. Neither is tested yet.
+
+**Post-hoc observation (Stage 1 runs, no new training).** Choosing between `bn_val` and
+`full_prefix` by total validation NLL picks the better test NLL in 37/40 settings. This
+rule was thought of after seeing the results; it is reported as the baseline `val_pick`.
+
+**Feasibility estimate — uses test rows, not a result.** With a random `n_val`-row slice
+of the *test* set as pseudo-validation and the other test rows for evaluation, per-column
+stacking of the saved `bn_val` and `full_prefix` runs gave, at n=500 (FP / `bn_val` /
+stack): Adult 13.36 / 13.68 / 13.21, CHILD 12.68 / 12.54 / 12.53, INSURANCE 13.94 / 13.80
+/ 13.66, ALARM 11.35 / 11.03 / 10.99; at n=5000 it was 0.01–0.04 below the better
+component. Loss-MI AUC was below full prefix in 8/8 settings. Per-column hard selection
+only matched the better component. *Disclosure:* the choice of soft stacking as the
+primary variant was informed by this test-set simulation, so the hard and pick variants
+are run and reported next to it. Nothing else was chosen from it.
+
+**Method.** Components are masked Transformers trained separately in the BIC BN's column
+order (invariant 3), so any per-column mixture of their conditionals is a valid
+autoregressive density: `p(x_j | x_<j) = Σ_r w_{j,r} p_r(x_j | x_{C_r(j)})`. The weights
+`w_j` (one simplex per column) maximize the validation likelihood of column j (EM; the
+problem is concave). Sampling draws each column from the mixed conditional. Code:
+`models/stack.py`, `stack_runs.py`, `scripts/run_stack.py`, `configs/stage5.yaml`.
+- Only train + val are used (invariant 4). The validation split also did early stopping
+  and hyperparameter selection for the components, so the weights are fit on slightly
+  optimistic component scores; a stack has d × (R − 1) free weights.
+- **Deviation from invariant 2 (capacity):** a stack of R components has R × the
+  parameters of one model. The matched control is `ens_full_prefix` (same parameter
+  count, same stacking procedure). `metrics.json` logs the summed `n_params`.
+
+**Variants** (all written to `results/stage5/`):
+
+| Variant | Components | Weights |
+|---|---|---|
+| `stack` (primary) | `bn_val`, `full_prefix` | per column, soft |
+| `stack4` | `marginal`, `bn`, `bn_val`, `full_prefix` | per column, soft |
+| `stack_hard` | `bn_val`, `full_prefix` | per column, the lower val NLL |
+| `val_pick` | `bn_val`, `full_prefix` | one component for the whole row |
+| `ens_full_prefix` (control) | `full_prefix`, `full_prefix_init1` | per column, soft |
+| `ens_bn_val` (control) | `bn_val`, `bn_val_init1` | per column, soft |
+
+`<variant>_init<k>` is the same split, graph and hyperparameters as `<variant>` with a
+different initialization and batch order (`torch.manual_seed(seed + 1000·k)`).
+
+**Runs.** Stage 5 retrains the components so that every run saves
+`val_per_column_nll.npy` and `model.pt`: 4 datasets × n ∈ {500, 5000} × 5 seeds ×
+{`marginal`, `bn`, `bn_val`, `full_prefix`, `full_prefix_init1`, `bn_val_init1`} = 240
+runs. Stacks are built afterwards without training. All P4 comparisons are within stage 5
+(its own `full_prefix` and `bn_val`), not against the Stage 1 numbers.
+
+**Commands** (in this order; the last three only read saved runs):
+
+```bash
+uv run python scripts/run_grid.py --config configs/stage5.yaml --jobs 8 --skip-existing
+uv run python scripts/run_stack.py --config configs/stage5.yaml --skip-existing
+uv run python scripts/aggregate.py && uv run python scripts/make_figures.py --stage stage5
+uv run python scripts/analyze_loss_mi.py --stages stage5 --n 500 5000 \
+    --out results/analysis/loss_mi_p4 --table reports/tables/loss_mi_p4.csv
+uv run python scripts/run_stage4.py --config configs/stage4_p4.yaml
+uv run python scripts/rescore_privacy.py --sample-stage stage5 --check-stage stage4_p4 \
+    --out results/privacy_rescore_p4 --jobs 6 --variants full_prefix bn_val stack \
+    stack4 stack_hard val_pick ens_full_prefix ens_bn_val
+uv run python scripts/analyze_privacy_rescore.py --rescore results/privacy_rescore_p4 \
+    --metrics-stages stage5 --utility-stage stage4_p4 --no-loss \
+    --table reports/tables/p4_privacy_paired.csv \
+    --frontier reports/tables/p4_frontier.csv --out results/analysis/p4
+```
+
+`make_figures.py --stage stage5` writes `reports/tables/stage5_comparisons.csv` with the
+rows `P4-C1` … `P4-C3`; the loss-MI table has the `P4-C4` rows; Stage 4 metrics go to
+`results/stage4_p4/` (the Stage 1/3 outputs in `results/stage4/` are not touched). The
+last two commands give C4's structure-free attacks (`domias_kde`, `dcr`, plus the
+`domias_bn` control) in `p4_privacy_paired.csv` and a per-variant summary in
+`p4_frontier.csv`. `--sample-stage stage5` reads samples from stage 5 only, so stacks are
+paired with the stage 5 `full_prefix`, never the Stage 1 one.
+
+**Implementation check (2026-12-02, not a result).** The pipeline was run end to end on
+CHILD n=500, seeds 0–1, on CPU with shortened training (40 epochs, patience 8) in a
+scratch directory: 12 component runs, 12 stacks, the NLL and loss-MI tables and Stage 4
+all completed. These numbers are not used for any criterion.
+
+**Criteria** (paired per-seed differences, mean ± 95% t-CI, as in Stage 1):
+- **C1, beats full prefix:** `stack − full_prefix` test NLL < 0 with a CI excluding 0 on
+  each of the 4 datasets at n=500, and ≤ +0.02 on each at n=5000.
+- **C2, not worse than the structure alone:** `stack − bn_val` ≤ 0 (CI not above 0) on
+  each dataset at both n.
+- **C3, structure rather than ensembling:** `stack − ens_full_prefix` < 0 with a CI
+  excluding 0 on the three bnlearn datasets at n=500. If `stack ≈ ens_full_prefix`, the
+  gain is reported as an ensembling gain, and the method claim is dropped.
+- **C4, privacy:** loss-MI AUC of `stack` below `full_prefix` and not above
+  `ens_full_prefix` (pooled, paired, n=500); `domias_kde` and `dcr` on the stacked samples
+  are reported next to it. TVD and TSTR are expected to be unchanged.
+- The claim "the method beats the baselines" needs C1, C2 and C3. C1 + C2 without C3
+  supports only "stacking helps".
+
+**Phase 2 (only if C1–C3 hold).** Free column order for the structure (the counting
+proxy predicts a further −0.11 to −0.21 at n=500, see P1), denser candidate graphs for
+Adult as extra components, and n = 200.
+
+### P4: results (2026-12-02)
+
+All 240 component runs and 240 stacks completed on DataHub (CUDA), plus Stage 4
+(`results/stage4_p4/`), loss MI and the P2-A attacks. Tables: `stage5_comparisons.csv`,
+`stage5_variants.csv`, `loss_mi_p4.csv`, `p4_privacy_paired.csv`, `p4_frontier.csv`.
+Differences are paired per seed: mean ± 95% t-CI, and (seeds where `stack` is lower).
+
+**Verdict: C1, C2, C3 and C4 all hold.** The pre-registered claim "the method beats the
+baselines" is supported, including against the parameter-matched ensemble control.
+
+**NLL** (`stack` − b, test nats/row):
+
+| | − full prefix (C1) | − `bn_val` (C2) | − `ens_full_prefix` (C3) | − `val_pick` |
+|---|---|---|---|---|
+| Adult 500 | −0.147 ± 0.035 (5/5) | −0.463 ± 0.077 (5/5) | −0.067 ± 0.041 (5/5) | −0.147 ± 0.035 (5/5) |
+| CHILD 500 | −0.151 ± 0.050 (5/5) | −0.013 ± 0.032 (4/5) | **−0.101 ± 0.052 (5/5)** | −0.013 ± 0.032 (4/5) |
+| INSURANCE 500 | −0.277 ± 0.086 (5/5) | −0.125 ± 0.070 (5/5) | **−0.195 ± 0.101 (5/5)** | −0.125 ± 0.070 (5/5) |
+| ALARM 500 | −0.354 ± 0.096 (5/5) | −0.034 ± 0.020 (5/5) | **−0.276 ± 0.068 (5/5)** | −0.034 ± 0.020 (5/5) |
+| Adult 5000 | −0.005 ± 0.004 (5/5) | −0.308 ± 0.040 (5/5) | +0.013 ± 0.015 (0/5) | −0.005 ± 0.004 (5/5) |
+| CHILD 5000 | −0.029 ± 0.004 (5/5) | −0.009 ± 0.008 (5/5) | −0.022 ± 0.002 (5/5) | −0.009 ± 0.008 (5/5) |
+| INSURANCE 5000 | −0.040 ± 0.004 (5/5) | −0.095 ± 0.053 (5/5) | −0.024 ± 0.006 (5/5) | −0.040 ± 0.004 (5/5) |
+| ALARM 5000 | −0.035 ± 0.004 (5/5) | −0.026 ± 0.009 (5/5) | −0.020 ± 0.004 (5/5) | −0.029 ± 0.010 (5/5) |
+| Pooled 500 (20 pairs) | −0.232 ± 0.049 (20) | −0.159 ± 0.089 (19) | −0.160 ± 0.046 (20) | −0.080 ± 0.031 (19) |
+| Pooled 5000 | −0.027 ± 0.007 (20) | −0.109 ± 0.058 (20) | −0.013 ± 0.008 (15) | −0.021 ± 0.007 (20) |
+
+- **C1** holds: CI below 0 on all 4 datasets at n=500, and below 0 (not just ≤ +0.02) at
+  n=5000. **C2** holds: `stack − bn_val` ≤ 0 everywhere; CHILD 500 is the only CI that
+  includes 0. **C3** holds on the three bnlearn datasets at n=500 (bold). The one setting
+  where the ensemble control is not beaten is Adult n=5000 (+0.013 ± 0.015, 0/5), where
+  the stack puts only 19% of the weight on `bn_val`.
+- Unlike P3, the stack's mean beats *both* of its components and `val_pick` in all 8
+  settings (vs `val_pick`: 19/20 pairs at n=500, 20/20 at n=5000). So the gain is not a
+  learned choice of the better component. Soft weights matter: `stack − stack_hard` is −0.047 ± 0.017 (20/20) at n=500.
+- Ensembling alone is small: `ens_full_prefix − full_prefix` is −0.05 to −0.08 at n=500,
+  `ens_bn_val − bn_val` −0.01 to −0.03. Mixing *different structures* (`stack −
+  full_prefix`) gives 1.8–4.5× more than mixing two initializations of full prefix.
+- `stack4` (adds `marginal` and BIC `bn`) is a further −0.003 to −0.022 at n=500 and
+  ≈ 0 at n=5000: little gain from more components.
+- **Excess NLL over the true BN** (bnlearn), reduction relative to full prefix: ALARM
+  39% / 31% (n=500 / 5000), CHILD 30% / 38%, INSURANCE 29% / 22%. Relative to
+  `ens_full_prefix`: 33% / 21%, 22% / 32%, 22% / 14%.
+- Mean weight on `bn_val`: n=500 Adult .48, CHILD .67, INSURANCE .61, ALARM .66; n=5000
+  Adult .19, others .59–.63.
+- The test-set feasibility estimate (written before the runs) predicted n=500 stacks of
+  13.21 / 12.53 / 13.66 / 10.99 (Adult / CHILD / INSURANCE / ALARM); observed 13.215 /
+  12.527 / 13.674 / 10.995. It used test rows, so it is not evidence, but nothing about
+  the stack changed after it.
+
+**Utility** (Stage 4, pooled 20 pairs): `stack − full_prefix` at n=500 TVD −0.002 ±
+0.003, TSTR acc +0.003 ± 0.005, AUC +0.004 ± 0.004; at n=5000 TVD −0.0015 ± 0.0008
+(slightly better), TSTR acc +0.001 ± 0.001, AUC +0.000 ± 0.001. Against `bn_val` the
+stack is better on all three (n=500: TVD −0.003 ± 0.002, TSTR acc +0.006 ± 0.005).
+
+**Privacy (C4)** (AUC differences, pooled, mean [95% t-CI] (pairs where `stack` is
+lower); n=500 unless noted):
+
+| Attack (targets) | `stack` − full prefix | `stack` − `ens_full_prefix` | `stack` − `bn_val` |
+|---|---|---|---|
+| Loss MI (all rows) | **−0.022 [−0.024, −0.019] 20/20** | **−0.020 [−0.023, −0.017] 20/20** | +0.018 [+0.010, +0.026] 0/20 |
+| `domias_kde` (high-vuln) | −0.022 [−0.034, −0.010] 15/20 | −0.021 [−0.032, −0.009] 16/20 | +0.018 [+0.006, +0.030] 7/20 |
+| `domias_kde` (random) | −0.013 [−0.028, +0.003] 15/20 | −0.018 [−0.034, −0.001] 16/20 | +0.008 [−0.002, +0.018] 8/20 |
+| `dcr` (high-vuln) | −0.018 [−0.029, −0.007] 16/20 | −0.020 [−0.033, −0.008] 17/20 | +0.018 [+0.007, +0.029] 5/20 |
+| `dcr` (random) | −0.007 [−0.014, +0.001] 13/20 | −0.011 [−0.020, −0.002] 15/20 | +0.005 [−0.001, +0.011] 6/20 |
+| `domias_bn` (high-vuln) | +0.007 [−0.007, +0.021] 8/20 | +0.009 [−0.003, +0.021] 7/20 | +0.002 [−0.014, +0.017] 9/20 |
+
+- **C4** holds: loss-MI AUC 0.543 vs 0.564 (full prefix) and 0.562 (`ens_full_prefix`)
+  at n=500, lower in every dataset (5/5 each). The gap is largest in the low and medium
+  support buckets (−0.045 and −0.038 vs full prefix). At n=5000 all attacks are near
+  chance (loss MI 0.504 vs 0.506, −0.002 [−0.003, −0.002] 20/20).
+- Both structure-free attacks agree in direction with loss MI. `domias_bn` again shows no
+  difference (it failed the SMOTE positive control, P2-A).
+- Ensembling two full-prefix models does not reduce leakage (`ens_full_prefix −
+  full_prefix` loss MI −0.002 [−0.004, +0.000]); the privacy gain comes from the
+  structured component.
+- The stack still leaks more than `bn_val` alone (loss MI +0.018), as expected from 33–52%
+  weight on full prefix at n=500. It is the best NLL of all variants, with privacy between
+  full prefix and `bn_val`.
+
+**Caveats.** (1) A 2-component stack has 2× the parameters of one model; the matched
+control `ens_full_prefix` is beaten on NLL and privacy, but larger single models were not
+tried. (2) The weights are fit on the validation split that also did early stopping and
+hyperparameter selection (d × (R − 1) free weights, i.e. 14–37 per stack). The test-set
+gains above are out of sample. (3) One column order (BIC topological order) throughout.
+
+**Figures.** `reports/figures/stage5_nll_vs_n` (NLL / excess NLL vs n) and
+`stage5_gain_vs_full_prefix` (paired Δ test NLL vs full prefix for `ens_full_prefix`,
+`bn_val` and `stack`, one row per n).
+
+**Next.** Phase 2 is unlocked (free order, denser Adult candidates, n = 200). For the
+report: add the stack to the main NLL / privacy table.
+
 ---
 
 ## Key risks and mitigations
@@ -592,3 +872,4 @@ Reading:
 | Column-order confound | Shared BN order; matched full-prefix control for the true DAG |
 | "BN helps" = under-regularized full prefix | Per-variant hparam grid (dropout, weight decay) |
 | DOMIAS unstable at n=500 | Pool seeds, bootstrap CIs, add loss-based MI |
+| Stacking gain = generic ensembling | `ens_full_prefix` / `ens_bn_val` controls, criterion C3 |

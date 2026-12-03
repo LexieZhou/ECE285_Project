@@ -21,6 +21,7 @@ from pathlib import Path
 
 from joblib import Parallel, delayed
 
+from tabstruct.train import split_init
 from tabstruct.utils import load_config, resolve_device, run_dir
 
 
@@ -29,6 +30,7 @@ class Run:
     cmd: list[str]
     out: Path
     seed: int
+    variant: str = ""
 
     @property
     def done(self) -> bool:
@@ -65,8 +67,15 @@ def grid_runs(
             ]
             n_value = None if n == "full" else int(n)
             out = run_dir(results_dir, cfg["stage"], dataset, n_value, variant, seed, create=False)
-            runs.append(Run(cmd, out, seed))
+            runs.append(Run(cmd, out, seed, variant))
     return runs
+
+
+def selection_phases(runs: list[Run], hparam_seed: int) -> list[list[Run]]:
+    """Runs that select hyperparameters (hparam_seed, not an `_init<k>` copy), then the
+    runs that reuse a selection."""
+    selects = [r for r in runs if r.seed == hparam_seed and split_init(r.variant)[1] == 0]
+    return [selects, [r for r in runs if r not in selects]]
 
 
 def execute(run: Run, env: dict[str, str] | None, lock: threading.Lock) -> int:
@@ -112,11 +121,12 @@ def main() -> None:
     # The models are tiny: one thread per run is as fast as many, and avoids oversubscription.
     env = {**os.environ, "OMP_NUM_THREADS": "1"} if args.jobs > 1 else None
     # Seeds reuse the hyperparameters selected at train.hparam_seed, so that seed runs first.
+    # `<variant>_init<k>` reuses `<variant>`'s selection at every seed, so it waits as well.
     # Each run is a subprocess, so threads are enough to run them in parallel.
     hparam_seed = load_config(args.config)["train"]["hparam_seed"]
     lock = threading.Lock()
     failed = []
-    for phase in ([r for r in runs if r.seed == hparam_seed], [r for r in runs if r.seed != hparam_seed]):
+    for phase in selection_phases(runs, hparam_seed):
         codes = Parallel(n_jobs=args.jobs, prefer="threads")(
             delayed(execute)(run, env, lock) for run in phase
         )

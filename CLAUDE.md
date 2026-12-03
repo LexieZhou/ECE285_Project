@@ -28,13 +28,15 @@ when you complete a task.
 src/tabstruct/
   data/        # adult.py, bnlearn.py, discretize.py, splits.py
   structure/   # learn_bn.py (pgmpy hill-climb + BIC), random_dag.py, graphs.py
-  models/      # masks.py, masked_transformer.py, scsa.py, support.py, sampler.py
+  models/      # masks.py, masked_transformer.py, scsa.py, support.py, sampler.py, stack.py
   baselines/   # bn_cpt.py, bn_hdp.py, smote.py, tvae.py
   eval/        # nll.py, fidelity.py (TVD, TSTR), privacy.py (DOMIAS, vulnerability)
   train.py     # single-run entry point
+  stack_runs.py  # build a stacked run from saved component runs (P4, no training)
   utils.py     # seeding, config loading (`base:` inheritance), run dirs
-configs/       # default.yaml + smoke/stage1/stage3.yaml (each defines a `grid`)
-scripts/       # run_grid.py, analyze_support.py (Stage 2), aggregate.py, make_figures.py
+configs/       # default.yaml + smoke/stage1/stage3/stage5.yaml (each defines a `grid`)
+scripts/       # run_grid.py, run_stack.py (P4), analyze_support.py (Stage 2), aggregate.py,
+               # make_figures.py
 tests/         # pytest unit tests
 data/          # downloaded/sampled data (gitignored)
 results/       # run outputs (gitignored)
@@ -53,6 +55,9 @@ uv run python -m tabstruct.train --config configs/default.yaml \
 uv run python scripts/run_grid.py --config configs/smoke.yaml --dry-run   # list runs
 uv run python scripts/run_grid.py --config configs/stage1.yaml --jobs 8 --skip-existing
     # run a grid; each run logs to its train.log; resumable; filter with --datasets/--n/--variants/--seeds
+uv run python scripts/run_grid.py --config configs/stage5.yaml --jobs 8 --skip-existing
+uv run python scripts/run_stack.py --config configs/stage5.yaml --skip-existing
+    # P4: train the stack components, then build the stacks in the config's `stacks` (no training)
 uv run python scripts/aggregate.py       # results/**/metrics.json -> results/summary.csv
 uv run python scripts/make_figures.py    # regenerate all figures from summary.csv
 ```
@@ -66,6 +71,9 @@ uv run python scripts/make_figures.py    # regenerate all figures from summary.c
 2. **Capacity control.** All neural variants (full, BN, random, true, SCSA components)
    share one architecture and parameter count; they differ only in attention masks.
    SCSA adds only the small gate `g_φ`. Log the parameter count in `metrics.json`.
+   Stacks (P4) are the one documented exception: a stack of R separately trained
+   components has R × the parameters, so it is always reported next to the matched
+   control `ens_full_prefix` (same parameter count, same procedure).
 3. **Same column order.** Within a (dataset, n, seed), full-prefix, BN and random-DAG
    variants use the same order (a topological order of the learned BN). The true-DAG
    variant uses its own order and is paired with a full-prefix run in that order.
@@ -94,11 +102,17 @@ uv run python scripts/make_figures.py    # regenerate all figures from summary.c
   arrays have shape `[n_rows, d]` in position order.
 - Variant names: `marginal`, `full_prefix`, `bn`, `random_dag_<k>`, `true_dag`,
   `full_prefix_trueorder`, `scsa`, `scsa_<ablation>`, `bn_cpt`, `bn_hdp`, `smote`, `tvae`.
+  `<variant>_init<k>` is `<variant>` with another initialization (same split, graph and
+  hyperparameters). Stacks (built by `scripts/run_stack.py`, defined in a config's
+  `stacks`): `stack`, `stack4`, `stack_hard`, `val_pick`, `ens_full_prefix`, `ens_bn_val`.
 - Run outputs go to `results/<stage>/<dataset>/n<n>/<variant>/seed<s>/` containing
   `config.yaml`, `metrics.json`, `per_column_nll.npy` (test rows),
   `train_per_column_nll.npy` (training rows, same order as the training split; for
-  loss-based MI and per-row support analysis), `graph.json`, `samples.csv`. SCSA runs
-  also save `model.pt` (CPU state dict of the selected model; gitignored with `results/`).
+  loss-based MI and per-row support analysis), `val_per_column_nll.npy` (validation rows;
+  stacking weights are fit on it), `graph.json`, `samples.csv`. Neural and SCSA runs also
+  save `model.pt` (CPU state dict of the selected model; gitignored with `results/`).
+  Runs from before 2026-12-02 have no `val_per_column_nll.npy`, and only SCSA runs have
+  `model.pt`.
 - Support buckets (fixed, do not tune): zero = 0, low = 1–4, medium = 5–19, high ≥ 20.
 - Keep experiment scripts thin; logic belongs in `src/tabstruct/`.
 - Unimplemented functions raise `NotImplementedError`; `tests/conftest.py` reports tests
@@ -113,4 +127,5 @@ uv run python scripts/make_figures.py    # regenerate all figures from summary.c
   silently. If a change is needed, note it in `PLAN.md` under the relevant phase.
 - Prefer small, verifiable runs (e.g. Adult n=500, 1 seed, few epochs) before launching
   a grid. Report numbers with the seed count and confidence interval.
-- Do not tune anything on the test set or the DOMIAS reference set.
+- Do not tune anything on the test set or the DOMIAS reference set. Stacking weights are
+  fit on the validation split only.

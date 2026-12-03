@@ -15,12 +15,17 @@ on the same targets. Random-target `domias_bn` scores are checked against the sa
 Stage 4 scores where those exist.
 
 Samples are looked up in order: the Stage 4 run's source (stage1 / stage3), the Stage 4
-dir itself (SMOTE, TVAE), then stage1, stage3 and stage_b (P2-B sweep) directly.
+dir itself (SMOTE, TVAE), then stage1, stage3 and stage_b (P2-B sweep) directly. With
+`--sample-stage` they are read from that stage only, so that e.g. stage 5 stacks are
+paired with the stage 5 `full_prefix`, never the Stage 1 one (PLAN.md P4).
 
 Examples:
     python scripts/rescore_privacy.py --jobs 6
     python scripts/rescore_privacy.py --datasets child --n 500 --seeds 0 --variants bn full_prefix
     python scripts/rescore_privacy.py --include-stage-b --jobs 6     # adds P2-B variants
+    python scripts/rescore_privacy.py --sample-stage stage5 --check-stage stage4_p4 \
+        --out results/privacy_rescore_p4 --jobs 6 --variants full_prefix bn_val stack \
+        stack4 stack_hard val_pick ens_full_prefix ens_bn_val            # P4
 """
 
 from __future__ import annotations
@@ -57,8 +62,13 @@ DEFAULT_VARIANTS = [
 ]
 
 
-def sample_path(results: Path, dataset: str, n: int, variant: str, seed: int) -> Path | None:
+def sample_path(
+    results: Path, dataset: str, n: int, variant: str, seed: int, sample_stage: str | None = None
+) -> Path | None:
     rel = Path(dataset, f"n{n}", variant, f"seed{seed}")
+    if sample_stage is not None:  # one stage only: no fallback to another stage's run
+        path = results / sample_stage / rel / "samples.csv"
+        return path if path.exists() else None
     metrics = results / "stage4" / rel / "metrics.json"
     if metrics.exists():
         source = json.loads(metrics.read_text()).get("source_stage")
@@ -87,13 +97,14 @@ def _done(out: Path, dataset: str, n: int, variant: str, seed: int) -> bool:
 def rescore_setting(
     dataset: str, n: int, seed: int, variants: list[str], cfg_path: str,
     results: str, out: str, overwrite: bool,
+    sample_stage: str | None = None, check_stage: str = "stage4",
 ) -> dict:
     """Attack every variant of one (dataset, n, seed); returns a log record."""
     t0 = time.time()
     results_p, out_p = Path(results), Path(out)
     todo = {}
     for variant in variants:
-        path = sample_path(results_p, dataset, n, variant, seed)
+        path = sample_path(results_p, dataset, n, variant, seed, sample_stage)
         if path is not None and (overwrite or not _done(out_p, dataset, n, variant, seed)):
             todo[variant] = path
     if not todo:
@@ -140,7 +151,7 @@ def rescore_setting(
             save_json(payload, run / "domias_scores.json")
             save_json({"samples": str(path), "kde_synth_bandwidth": synth_bandwidth,
                        "kde_reference_bandwidth": ref_bandwidth}, run / "meta.json")
-        saved = results_p / "stage4" / dataset / f"n{n}" / variant / f"seed{seed}" / "domias_scores.json"
+        saved = results_p / check_stage / dataset / f"n{n}" / variant / f"seed{seed}" / "domias_scores.json"
         if saved.exists():
             old = np.asarray(json.loads(saved.read_text())["random"]["scores"])
             checks[variant] = float(np.abs(old - scores["domias_bn"][:n_random]).max())
@@ -160,6 +171,10 @@ def main() -> None:
     parser.add_argument("--variants", nargs="+", default=DEFAULT_VARIANTS)
     parser.add_argument("--include-stage-b", action="store_true",
                         help="also score every variant found under results/stage_b")
+    parser.add_argument("--sample-stage",
+                        help="read samples from results/<stage> only (e.g. stage5)")
+    parser.add_argument("--check-stage", default="stage4",
+                        help="stage whose saved DOMIAS scores the domias_bn rescore is checked against")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
@@ -174,7 +189,7 @@ def main() -> None:
     with ProcessPoolExecutor(max_workers=args.jobs) as pool, log_path.open("a") as log:
         futures = {
             pool.submit(rescore_setting, d, n, s, variants, args.config, args.results,
-                        args.out, args.overwrite): (d, n, s)
+                        args.out, args.overwrite, args.sample_stage, args.check_stage): (d, n, s)
             for d, n, s in tasks
         }
         for i, future in enumerate(as_completed(futures), 1):

@@ -59,6 +59,12 @@ MI_COMPARISONS = [
     ("scsa_const_gate_bnval - full_prefix", "scsa_const_gate_bnval", "full_prefix"),
     ("scsa_const_gate_bnval - bn_val", "scsa_const_gate_bnval", "bn_val"),
     ("scsa_const_gate_bnval - scsa_const_gate", "scsa_const_gate_bnval", "scsa_const_gate"),
+    # P4 (stage 5 runs): criterion C4 in PLAN.md.
+    ("P4-C4: stack - full_prefix", "stack", "full_prefix"),
+    ("P4-C4: stack - ens_full_prefix", "stack", "ens_full_prefix"),
+    ("stack - bn_val", "stack", "bn_val"),
+    ("stack4 - stack", "stack4", "stack"),
+    ("ens_full_prefix - full_prefix", "ens_full_prefix", "full_prefix"),
     ("smote - full_prefix", "smote", "full_prefix"),
     ("tvae - full_prefix", "tvae", "full_prefix"),
 ]

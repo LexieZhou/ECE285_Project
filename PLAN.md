@@ -52,6 +52,9 @@ structure-free attacks (C4), with utility unchanged.
 - [x] P4 figures: `stage5_nll_vs_n` (`stack`, `bn_val`, `full_prefix`,
   `ens_full_prefix`) and `stage5_gain_vs_full_prefix` (paired Δ NLL vs full prefix), both
   from `make_figures.py --stage stage5`.
+- [ ] P4 n=1000 extension (exploratory, added 2026-12-02 after the P4 results): stage 5
+  components + stacks, Stage 4, loss MI and P2-A attacks at n=1000 (120 component runs,
+  120 stacks). See "P4: n=1000 extension" below for commands.
 - [ ] P4 phase 2 (only if C1–C3 hold): free column order, denser candidate graphs for
   Adult, n = 200.
 - [ ] (Optional) Adult free-order control: unconstrained-order `bn_val` + `full_prefix`
@@ -861,6 +864,42 @@ gains above are out of sample. (3) One column order (BIC topological order) thro
 
 **Next.** Phase 2 is unlocked (free order, denser Adult candidates, n = 200). For the
 report: add the stack to the main NLL / privacy table.
+
+### P4: n=1000 extension — added 2026-12-02, exploratory
+
+**Why.** P4 was pre-registered and run only at n ∈ {500, 5000} (the Stage 4 grid), so
+`stage5_nll_vs_n` has two points while the stack's gain shrinks from −0.232 to −0.027
+(pooled, vs full prefix) between them. n=1000 (already in Stage 1/3) shows where the gain
+goes in between.
+
+**Status of the result.** Added after the P4 results were known, so it is **not** part
+of C1–C4 and cannot change the P4 verdict. It is reported as exploratory whatever it
+shows. Nothing else changes: same variants, stacks, hyperparameter search (per
+(stage, dataset, n, variant) at `hparam_seed`), splits, buckets, attacks and targets.
+The tables label n=1000 rows `P4-C1` … `P4-C4` too (the label is the comparison, not a
+criterion); the C1 thresholds were defined only for n=500 and 5000.
+
+**Config.** `configs/stage5.yaml` and `configs/stage4_p4.yaml` now list
+n ∈ {500, 1000, 5000}; with `--skip-existing` only the n=1000 runs are new
+(4 datasets × 5 seeds × 6 variants = 120 component runs, then 120 stacks).
+
+```bash
+uv run python scripts/run_grid.py --config configs/stage5.yaml --jobs 8 --skip-existing --n 1000
+uv run python scripts/run_stack.py --config configs/stage5.yaml --skip-existing --n 1000
+uv run python scripts/aggregate.py && uv run python scripts/make_figures.py --stage stage5
+uv run python scripts/analyze_loss_mi.py --stages stage5 --n 500 1000 5000 \
+    --out results/analysis/loss_mi_p4 --table reports/tables/loss_mi_p4.csv
+uv run python scripts/run_stage4.py --config configs/stage4_p4.yaml --n 1000
+uv run python scripts/rescore_privacy.py --sample-stage stage5 --check-stage stage4_p4 \
+    --out results/privacy_rescore_p4 --jobs 6 --n 1000 --variants full_prefix bn_val stack \
+    stack4 stack_hard val_pick ens_full_prefix ens_bn_val
+uv run python scripts/analyze_privacy_rescore.py --rescore results/privacy_rescore_p4 \
+    --metrics-stages stage5 --utility-stage stage4_p4 --no-loss \
+    --table reports/tables/p4_privacy_paired.csv \
+    --frontier reports/tables/p4_frontier.csv --out results/analysis/p4
+```
+
+**Results.** Not run yet.
 
 ---
 

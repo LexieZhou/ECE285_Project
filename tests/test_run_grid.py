@@ -58,7 +58,7 @@ def test_selection_runs_come_first():
 def test_stage5_grid_and_stacks(tmp_path):
     stage5 = str(ROOT / "configs/stage5.yaml")
     runs = run_grid.grid_runs(stage5, results_dir=tmp_path)
-    assert len(runs) == 4 * 2 * 6 * 5
+    assert len(runs) == 4 * 3 * 6 * 5  # n in {500, 1000, 5000}
     variants = {run.variant for run in runs}
     stacks = run_grid.load_config(stage5)["stacks"]
     assert not set(stacks) & variants  # a stack never overwrites a component run

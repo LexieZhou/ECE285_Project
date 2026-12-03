@@ -9,3 +9,11 @@ expected_sources:
   stage5: [full_prefix, bn_val, stack, stack4, stack_hard, val_pick,
            ens_full_prefix, ens_bn_val]
 baseline_variants: []
+
+# n=1000 was added after the P4 results (exploratory, not part of C1-C4).
+grid:
+  datasets:
+    adult: {n: [500, 1000, 5000]}
+    child: {n: [500, 1000, 5000]}
+    insurance: {n: [500, 1000, 5000]}
+    alarm: {n: [500, 1000, 5000]}

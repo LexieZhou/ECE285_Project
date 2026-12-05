@@ -1,6 +1,6 @@
 ﻿# Project Plan: When Does Structure Help Generative Models of Small Tables?
 
-## Status (2026-12-02)
+## Status (2026-12-05)
 
 | Phase | Dates (2026) | Status |
 |---|---|---|
@@ -11,7 +11,7 @@
 | 3. Stage 3: SCSA (RQ4) | Nov 10 – Nov 23 | Done (corrected grid Nov 30) |
 | 4. Full experiments + baselines | Nov 24 – Dec 1 | Done; single-environment rerun done Dec 2 |
 | 5. Final report + presentation | Dec 1 – Dec 12 | In progress |
-| P4. Structure stacking (method) | Dec 2 – Dec 5 | Done Dec 2: C1–C4 all hold (results under P4); phase 2 open |
+| P4. Structure stacking (method) | Dec 2 – Dec 5 | Done Dec 2: C1–C4 all hold (results under P4); n=1000 extension done Dec 5 (exploratory); phase 2 open |
 
 **Storyline.** The structure learner is what matters. The BIC-learned BN loses to full
 prefix (RQ1 negative) because BIC is too sparse at small n, yet its edges are informative
@@ -28,7 +28,9 @@ per-column stacking of separately trained `bn_val` and full-prefix models, with 
 fit on validation rows, beats full prefix, `bn_val`, `val_pick` and a parameter-matched
 two-model ensemble on NLL (pre-registered C1–C3), cuts excess NLL over the true BN by
 22–39%, and leaks less than full prefix and the ensemble under loss MI and both
-structure-free attacks (C4), with utility unchanged.
+structure-free attacks (C4), with utility unchanged. An exploratory n=1000 point shows the
+NLL and privacy gains shrink smoothly, roughly ∝ 1/n. On bnlearn they still come from
+structure rather than ensembling at n=1000; on Adult they do not.
 
 ## Open tasks
 
@@ -52,9 +54,9 @@ structure-free attacks (C4), with utility unchanged.
 - [x] P4 figures: `stage5_nll_vs_n` (`stack`, `bn_val`, `full_prefix`,
   `ens_full_prefix`) and `stage5_gain_vs_full_prefix` (paired Δ NLL vs full prefix), both
   from `make_figures.py --stage stage5`.
-- [ ] P4 n=1000 extension (exploratory, added 2026-12-02 after the P4 results): stage 5
+- [x] P4 n=1000 extension (exploratory, added 2026-12-02 after the P4 results): stage 5
   components + stacks, Stage 4, loss MI and P2-A attacks at n=1000 (120 component runs,
-  120 stacks). See "P4: n=1000 extension" below for commands.
+  120 stacks). Done 2026-12-05; results under "P4: n=1000 extension".
 - [ ] P4 phase 2 (only if C1–C3 hold): free column order, denser candidate graphs for
   Adult, n = 200.
 - [ ] (Optional) Adult free-order control: unconstrained-order `bn_val` + `full_prefix`
@@ -899,7 +901,89 @@ uv run python scripts/analyze_privacy_rescore.py --rescore results/privacy_resco
     --frontier reports/tables/p4_frontier.csv --out results/analysis/p4
 ```
 
-**Results.** Not run yet.
+**Results (2026-12-05, exploratory).** All 120 component runs, 120 stacks, Stage 4, loss
+MI and the P2-A attacks completed at n=1000. Tables: the n=1000 rows of
+`stage5_comparisons.csv`, `stage5_variants.csv`, `loss_mi_p4.csv`,
+`p4_privacy_paired.csv`, `p4_frontier.csv`; both stage 5 figures now have an n=1000 row.
+Per-dataset differences are paired per seed, mean ± 95% t-CI (seeds where `stack` is
+lower). The NLL rows marked "pooled" below are the mean of the four dataset means (exact
+for 5 seeds each) with summed win counts; they have no CI because the n=1000 per-seed
+runs were not on the machine where this was written.
+
+*NLL, pooled over datasets* (`stack` − b, test nats/row):
+
+| | n=500 | n=1000 | n=5000 |
+|---|---|---|---|
+| − full prefix | −0.232 (20/20) | −0.117 (20/20) | −0.027 (20/20) |
+| − `ens_full_prefix` | −0.160 (20/20) | −0.076 (18/20) | −0.013 (15/20) |
+| − `bn_val` | −0.159 (19/20) | −0.115 (18/20) | −0.109 (20/20) |
+| − `val_pick` | −0.080 (19/20) | −0.044 (18/20) | −0.021 (20/20) |
+| − `stack_hard` | −0.047 (20/20) | −0.031 (20/20) | −0.010 (20/20) |
+
+*NLL at n=1000, per dataset:*
+
+| | − full prefix | − `bn_val` | − `ens_full_prefix` | − `ens_bn_val` |
+|---|---|---|---|---|
+| Adult | −0.054 ± 0.015 (5/5) | −0.356 ± 0.129 (5/5) | +0.001 ± 0.033 (3/5) | −0.351 ± 0.130 (5/5) |
+| CHILD | −0.096 ± 0.023 (5/5) | −0.027 ± 0.034 (4/5) | −0.065 ± 0.029 (5/5) | −0.018 ± 0.040 (3/5) |
+| INSURANCE | −0.119 ± 0.041 (5/5) | −0.072 ± 0.073 (5/5) | −0.087 ± 0.034 (5/5) | −0.065 ± 0.072 (5/5) |
+| ALARM | −0.199 ± 0.080 (5/5) | −0.007 ± 0.017 (4/5) | −0.152 ± 0.040 (5/5) | +0.014 ± 0.020 (1/5) |
+
+- **The gain over full prefix is smooth in n, roughly ∝ 1/n.** The n=1000 point lies
+  between n=500 and n=5000, with no kink: (gain × n) ≈ 116 / 117 / 135 pooled. This is a
+  description of three points, not a fitted law.
+- **On bnlearn the gain is from structure at n=1000 too.** `stack − ens_full_prefix` has
+  a CI below 0 on CHILD, INSURANCE and ALARM (5/5 each), the C3 pattern. The stack's gain
+  over full prefix is 3.7× / 3.8× / 2.8× the ensemble's gain (bnlearn mean, n=500 /
+  1000 / 5000).
+- **On Adult it is already only ensembling at n=1000.** `stack ≈ ens_full_prefix` (+0.001,
+  3/5); the ratio is 1.8× / 1.0× / 0.3×. `bn_val` is about 0.30 worse than full prefix on
+  Adult at every n, so structure helps only where the learned graph is competitive.
+- **At n=1000, stack vs `bn_val` alone is a tie on CHILD and ALARM.** Both CIs include 0;
+  on ALARM `ens_bn_val` is slightly better (+0.014, 1/5). Unlike n=500 and 5000, the stack
+  there mainly matches the better component rather than beating it.
+- **`bn_val` vs full prefix crosses over between n=1000 and 5000.** ALARM: −0.320 /
+  −0.193 / −0.010 (n=500 / 1000 / 5000); CHILD: −0.138 / −0.069 / −0.020; INSURANCE:
+  −0.152 / −0.048 (CI includes 0) / +0.054 (0/5). The stack is not hurt by the crossover:
+  on INSURANCE at n=5000 it beats both components.
+- **Other n=1000 results.**
+  - BIC `bn` vs full prefix (RQ1) is a tie on CHILD and ALARM (+0.003, +0.007) and loses
+    on Adult and INSURANCE.
+  - `val_pick` picks the worse component on INSURANCE (1/5 better than full prefix).
+  - `stack4` adds nothing at n=1000 (−0.002 pooled, 10/20).
+
+*Privacy* (pooled, 20 pairs per n; mean [95% t-CI] (pairs where `stack` is lower)):
+
+| | n=500 | n=1000 | n=5000 |
+|---|---|---|---|
+| Loss-MI AUC: full prefix / `stack` / `bn_val` | .564 / .543 / .524 | .534 / .523 / .513 | .506 / .504 / .501 |
+| Loss MI, `stack` − full prefix | −0.022 (20/20) | −0.012 [−0.014, −0.010] (20/20) | −0.002 (20/20) |
+| Loss MI, `stack` − `ens_full_prefix` | −0.020 (20/20) | −0.012 [−0.014, −0.010] (20/20) | −0.002 (19/20) |
+| `domias_kde` high-vuln, − full prefix | −0.022 [−0.034, −0.010] | −0.014 [−0.026, −0.002] | −0.007 [−0.017, +0.003] |
+| `dcr` high-vuln, − full prefix | −0.018 [−0.029, −0.007] | −0.014 [−0.025, −0.003] | −0.004 [−0.014, +0.006] |
+
+- **At every n the stack removes about a third of full prefix's loss-MI excess over
+  chance.** Measured as AUC − 0.5: about 33% at each n. `bn_val` removes 62–65% at n=500 and
+  1000. The privacy gain shrinks at about the same 1/n rate as the NLL gain.
+- **Ensembling alone still does not reduce leakage** at n=1000 (`ens_full_prefix −
+  full_prefix` +0.000). The gain sits in the low and medium support buckets (−0.035 and
+  −0.025 vs −0.011 for high).
+- **Structure-free attacks agree with loss MI on high-vulnerability targets at n=1000.**
+  Against `ens_full_prefix`, both attacks are below 0 on high-vuln and random targets.
+  Against full prefix, the random-target CIs include 0. `domias_bn` again shows nothing
+  consistent.
+- **Utility is unchanged at n=1000.** Stack TVD and TSTR are equal to full prefix or
+  slightly better (Adult TVD .078 vs .082).
+
+**Reading.** Three regimes:
+1. n=500: structure wins on NLL and privacy, also against the matched ensemble.
+2. n=1000: it still wins on bnlearn, with the same structure-vs-ensemble ratio and about
+   half the effect size. On Adult the gain has become ensembling.
+3. n=5000: gains of about 0.03 nats, and every attack is near chance.
+
+The stack never does worse than its components, so it is a safe default. "When does
+structure help" is answered by small n, and n=1000 shows the decline is gradual. These
+rows are exploratory and do not change the P4 verdict.
 
 ---
 
